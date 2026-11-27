@@ -99,7 +99,7 @@ public final class I18n {
         tr("status.shown", "SHOWN", "ПОКАЗАН", "ПОКАЗАНО", "SICHTBAR", "VISIBLE", "AFFICHÉ");
         tr("status.hidden", "HIDDEN", "СКРЫТ", "ПРИХОВАНО", "VERSTECKT", "OCULTO", "MASQUÉ");
 
-        // --- Toasts & Tabs ---
+        // --- Toasts, Updates & Tabs ---
         tr("toast.mode",
             "DLSS MODE: %s",
             "РЕЖИМ DLSS: %s",
@@ -121,6 +121,20 @@ public final class I18n {
             "[F10] BST DLSS | [F8] EINSTELLUNGEN",
             "[F10] BST DLSS | [F8] AJUSTES",
             "[F10] BST DLSS | [F8] PARAMÈTRES");
+        tr("toast.update_available",
+            "BST DLSS UPDATE v%s READY ON MODRINTH!",
+            "ДОСТУПНО ОБНОВЛЕНИЕ BST DLSS v%s НА MODRINTH!",
+            "ДОСТУПНЕ ОНОВЛЕННЯ BST DLSS v%s НА MODRINTH!",
+            "BST DLSS UPDATE v%s AUF MODRINTH!",
+            "ACTUALIZACIÓN BST DLSS v%s EN MODRINTH!",
+            "MISE À JOUR BST DLSS v%s DISPONIBLE!");
+        tr("chat.update_available",
+            "[BST DLSS] A new version v%s is available! Click here to download from Modrinth: %s",
+            "[BST DLSS] Доступно новое обновление v%s! Нажмите сюда, чтобы скачать на Modrinth: %s",
+            "[BST DLSS] Доступне нове оновлення v%s! Натисніть тут, щоб завантажити на Modrinth: %s",
+            "[BST DLSS] Neue Version v%s verfügbar! Hier klicken für Modrinth: %s",
+            "[BST DLSS] Nueva versión v%s disponible! Haz clic aquí para descargar en Modrinth: %s",
+            "[BST DLSS] Nouvelle version v%s disponible ! Cliquez ici pour télécharger sur Modrinth : %s");
         tr("tab.icon",
             "[DLSS F8]",
             "[DLSS F8]",
@@ -128,6 +142,85 @@ public final class I18n {
             "[DLSS F8]",
             "[DLSS F8]",
             "[DLSS F8]");
+        tr("tab.icon_update",
+            "[DLSS F8!]",
+            "[DLSS F8!]",
+            "[DLSS F8!]",
+            "[DLSS F8!]",
+            "[DLSS F8!]",
+            "[DLSS F8!]");
+
+        // --- Startup Optimization Conflict Warning ---
+        tr("compat.modal.title",
+            "WARNING: OTHER OPTIMIZATION MODS DETECTED!",
+            "ВНИМАНИЕ: НАЙДЕНЫ КОНФЛИКТУЮЩИЕ МОДЫ ОПТИМИЗАЦИИ!",
+            "УВАГА: ЗНАЙДЕНО КОНФЛІКТНІ МОДИ ОПТИМІЗАЦІЇ!",
+            "WARNUNG: ANDERE OPTIMIERUNGS-MODS ERKANNT!",
+            "ADVERTENCIA: OTROS MODS DE OPTIMIZACIÓN DETECTADOS!",
+            "ATTENTION : AUTRES MODS D'OPTIMISATION DÉTECTÉS !");
+        tr("compat.modal.detected",
+            "DETECTED: %s",
+            "ОБНАРУЖЕНО: %s",
+            "ВИЯВЛЕНО: %s",
+            "ERKANNT: %s",
+            "DETECTADOS: %s",
+            "DÉTECTÉS : %s");
+        tr("compat.modal.line1",
+            "THIRD-PARTY OPTIMIZATION MODS MAY CONFLICT WITH BST DLSS PIPELINE.",
+            "ДРУГИЕ МОДЫ НА ОПТИМИЗАЦИЮ МОГУТ КОНФЛИКТОВАТЬ С BST DLSS.",
+            "ІНШІ МОДИ ОПТИМІЗАЦІЇ МОЖУТЬ КОНФЛІКТУВАТИ З BST DLSS.",
+            "ANDERE OPTIMIERUNGS-MODS KÖNNEN MIT BST DLSS KONFLIKTE AUSLÖSEN.",
+            "OTROS MODS DE OPTIMIZACIÓN PUEDEN CONFLICTAR CON BST DLSS.",
+            "D'AUTRES MODS D'OPTIMISATION PEUVENT ENTRER EN CONFLIT AVEC BST DLSS.");
+        tr("compat.modal.line2",
+            "CONTINUING IS STRICTLY AT YOUR OWN RISK! BST DLSS WILL STILL TRY",
+            "ИСПОЛЬЗОВАНИЕ ИХ ВМЕСТЕ — НА ВАШ СТРАХ И РИСК! МОД ВСЁ РАВНО",
+            "ВИКОРИСТАННЯ ЇХ РАЗОМ — НА ВАШ СТРАХ І РИЗИК! МОД ВСЕ ОДНО",
+            "NUTZUNG AUF EIGENES RISIKO! BST DLSS VERSUCHT TROTZDEM",
+            "EL USO CONJUNTO ES BAJO SU PROPIO RIESGO! BST DLSS INTENTARÁ",
+            "UTILISATION À VOS PROPRES RISQUES ! BST DLSS ESSAIERA QUAND MÊME");
+        tr("compat.modal.line3",
+            "TO ADAPT & SAFELY OPTIMIZE YOUR GAME (CONTENT MODS WORK NORMALLY).",
+            "ПОСТАРАЕТСЯ БЕЗОПАСНО ОПТИМИЗИРОВАТЬ (ОБЫЧНЫЕ МОДЫ СОВМЕСТИМЫ).",
+            "СПРОБУЄ БЕЗПЕЧНО ОПТИМІЗУВАТИ (ЗВИЧАЙНІ МОДИ ПОВНІСТЮ СУМІСНІ).",
+            "SICHER ZU OPTIMIEREN (NORMALE MODS SIND VOLL KOMPATIBEL).",
+            "OPTIMIZAR DE FORMA SEGURA (LOS DEMÁS MODS SON COMPATIBLES).",
+            "D'OPTIMISER EN SÉCURITÉ (AUTRES MODS 100% COMPATIBLES).");
+        tr("compat.modal.btn_accept",
+            "PROCEED AT MY OWN RISK",
+            "ПРОДОЛЖИТЬ НА СВОЙ СТРАХ И РИСК",
+            "ПРОДОВЖИТИ НА СВІЙ СТРАХ І РИЗИК",
+            "AUF EIGENES RISIKO FORTFAHREN",
+            "CONTINUAR BAJO MI PROPIO RIESGO",
+            "CONTINUER À MES RISQUES");
+        tr("compat.modal.btn_dont_show",
+            "REMEMBER FOR THIS MODPACK",
+            "БОЛЬШЕ НЕ ПОКАЗЫВАТЬ ДЛЯ ЭТОЙ СБОРКИ",
+            "БІЛЬШЕ НЕ ПОКАЗУВАТИ ДЛЯ ЦІЄЇ ЗБІРКИ",
+            "NICHT MEHR ANZEIGEN",
+            "NO VOLVER A MOSTRAR",
+            "NE PLUS AFFICHER");
+        tr("compat.status.clean",
+            "COMPATIBILITY: FULL (NO CONFLICTING OPTIMIZERS)",
+            "СОВМЕСТИМОСТЬ: ПОЛНАЯ (КОНФЛИКТОВ ОПТИМИЗАЦИИ НЕТ)",
+            "СУМІСНІСТЬ: ПОВНА (КОНФЛІКТІВ ОПТИМІЗАЦІЇ НЕМАЄ)",
+            "KOMPATIBILITÄT: VOLL (KEINE KONFLIKTE)",
+            "COMPATIBILIDAD: TOTAL (SIN CONFLICTOS)",
+            "COMPATIBILITÉ : TOTALE (AUCUN CONFLIT)");
+        tr("compat.status.adaptive",
+            "COMPATIBILITY: ADAPTIVE MODE (%d OPTIMIZER MODS AT OWN RISK)",
+            "СОВМЕСТИМОСТЬ: АДАПТИВНАЯ (%d МОДОВ ОПТ. НА ВАШ СТРАХ И РИСК)",
+            "СУМІСНІСТЬ: АДАПТИВНА (%d МОДІВ ОПТ. НА ВАШ СТРАХ І РИЗИК)",
+            "KOMPATIBILITÄT: ADAPTIV (%d OPTIMIERER AUF EIGENES RISIKO)",
+            "COMPATIBILIDAD: ADAPTATIVA (%d MODS BAJO SU RIESGO)",
+            "COMPATIBILITÉ : ADAPTATIVE (%d MODS À VOS RISQUES)");
+        tr("compat.status.vulkan_safe",
+            "COMPATIBILITY: VULKANMOD SAFE BYPASS ACTIVE",
+            "СОВМЕСТИМОСТЬ: ЗАЩИТНЫЙ РЕЖИМ VULKANMOD",
+            "СУМІСНІСТЬ: ЗАХИСНИЙ РЕЖИМ VULKANMOD",
+            "KOMPATIBILITÄT: VULKANMOD SAFE-MODUS AKTIV",
+            "COMPATIBILIDAD: MODO SEGURO VULKANMOD",
+            "COMPATIBILITÉ : MODE SÉCURISÉ VULKANMOD");
 
         // --- Control Panel Menu (F8) ---
         tr("menu.title",
@@ -159,7 +252,7 @@ public final class I18n {
             "NÚCLEOS TENSOR NVIDIA NGX POR HARDWARE (D3D11)",
             "CŒURS TENSEURS MATÉRIELS NVIDIA NGX (D3D11)");
         tr("menu.core.fallback_desc",
-            "OPENGL EASU SHADER UPSCALER",
+            "OPENGL CATMULL-ROM EASU UPSCALER",
             "ШЕЙДЕРНЫЙ АПСКЕЙЛЕР OPENGL EASU",
             "ШЕЙДЕРНИЙ АПСКЕЙЛЕР OPENGL EASU",
             "OPENGL EASU SHADER-UPSCALER",
@@ -189,19 +282,19 @@ public final class I18n {
             "3. NITIDEZ RCAS: %d%%",
             "3. NETTETÉ RCAS: %d%%");
         tr("menu.btn.mipmapping",
-            "4. VANILLA MIPMAPPING: %s",
-            "4. ВАНИЛЬНЫЙ МИПМАППИНГ: %s",
-            "4. ВАНІЛЬНИЙ МІПМАПІНГ: %s",
-            "4. VANILLA-MIPMAPPING: %s",
-            "4. MIPMAPPING VANILLA: %s",
-            "4. MIPMAPPING VANILLA: %s");
+            "4. FAR HORIZON & MIPMAP: %s",
+            "4. ЧЁТКОСТЬ ВДАЛИ И LOD: %s",
+            "4. ЧІТКІСТЬ ВДАЛИНІ І LOD: %s",
+            "4. FERNSICHT & MIPMAP: %s",
+            "4. NITIDEZ LEJANA Y LOD: %s",
+            "4. NETTETÉ LOINTAINE : %s");
         tr("menu.mipmapping.crisp",
-            "CRISP (LOD BIAS)",
-            "ЧЁТКИЙ (LOD BIAS)",
-            "ЧІТКИЙ (LOD BIAS)",
-            "SCHARF (LOD BIAS)",
-            "NÍTIDO (LOD BIAS)",
-            "NET (LOD BIAS)");
+            "CRYSTAL SHARP (LOD+ANISO)",
+            "КРИСТАЛЬНО ЧЁТКО (LOD+ANISO)",
+            "КРИШТАЛЕВО ЧІТКО (LOD+ANISO)",
+            "KRISTALLKLAR (LOD+ANISO)",
+            "CRISTALINO (LOD+ANISO)",
+            "CRISTALLIN (LOD+ANISO)");
         tr("menu.mipmapping.standard",
             "STANDARD (SOFT)",
             "СТАНДАРТ (МЯГКО)",
@@ -314,10 +407,17 @@ public final class I18n {
             "SPEICHERN & BEENDEN [F8]",
             "GUARDAR Y CERRAR [F8]",
             "ENREGISTRER & FERMER [F8]");
+        tr("menu.update_badge",
+            "NEW UPDATE AVAILABLE: v%s ON MODRINTH!",
+            "НОВАЯ ВЕРСИЯ v%s ДОСТУПНА НА MODRINTH!",
+            "НОВА ВЕРСІЯ v%s ДОСТУПНА НА MODRINTH!",
+            "NEUES UPDATE v%s AUF MODRINTH VERFÜGBAR!",
+            "NUEVA ACTUALIZACIÓN v%s EN MODRINTH!",
+            "NOUVELLE VERSION v%s SUR MODRINTH !");
         tr("menu.footer",
             "KEYS: [F8] SETTINGS MENU   [F9] CYCLE DLSS MODE   [F10] HUD TELEMETRY   [ESC] CLOSE",
             "КЛАВИШИ: [F8] ПАНЕЛЬ НАСТРОЕК   [F9] ПЕРЕКЛЮЧИТЬ РЕЖИМ DLSS   [F10] HUD ТЕЛЕМЕТРИЯ   [ESC] ЗАКРЫТЬ",
-            "КЛАВІШІ: [F8] ПАНЕЛЬ НАЛАШТУВАНЬ   [F9] ЗМІНИТИ РЕЖИМ DLSS   [F10] HUD ТЕЛЕМЕТРІЯ   [ESC] ЗАКРИТИ",
+            "КЛАВІШІ: [F8] ПАНЕЛЬ НАЛАШТУВАНЬ   [F9] ЗМІНИТИ РЕЖИМ DLSS   [F10] HUD ТЕЛЕМЕТРІЯ   [ESC] ЗАКРЫТИ",
             "TASTEN: [F8] EINSTELLUNGEN   [F9] DLSS-MODUS   [F10] HUD-TELEMETRIE   [ESC] SCHLIESSEN",
             "TECLAS: [F8] MENÚ AJUSTES   [F9] CAMBIAR MODO DLSS   [F10] HUD TELEMETRÍA   [ESC] CERRAR",
             "TOUCHES: [F8] PARAMÈTRES   [F9] CHANGER MODE DLSS   [F10] TÉLÉMÉTRIE HUD   [ESC] FERMER");

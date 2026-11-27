@@ -1,25 +1,28 @@
 package dev.bstdlss.gui;
 
 import dev.bstdlss.bridge.McRuntimeBridge;
+import dev.bstdlss.compat.ModCompatibilityManager;
 import dev.bstdlss.config.BstDlssConfig;
 import dev.bstdlss.i18n.I18n;
 import dev.bstdlss.nativebridge.BstDlssNative;
+import dev.bstdlss.update.UpdateChecker;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.glfw.GLFW;
 import org.lwjgl.opengl.GL11;
+import org.lwjgl.opengl.GL14;
 import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL20;
 import org.lwjgl.opengl.GL30;
 
+import java.nio.ByteBuffer;
 import java.nio.FloatBuffer;
 import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
 
 /**
- * Pure OpenGL 3.2 Core Profile 2D UI & Telemetry Renderer for BST DLSS.
- * Features an explicit 7-row (byte[7]) 5x7 pixel font supporting both ASCII (A-Z, 0-9)
- * and Russian Cyrillic (А-Я) with zero bit-shift overflow.
+ * Pure OpenGL 3.2 Core Profile 2D UI, Telemetry, Update Alert, & Compatibility Modal Renderer.
+ * Features High-DPI cursor normalization and complete GL state isolation for 100% mod compatibility.
  */
 public final class BstDlssHudRenderer {
     private static boolean initialized = false;
@@ -28,8 +31,9 @@ public final class BstDlssHudRenderer {
     private static int vao = 0;
     private static int vbo = 0;
 
-    private static final int MAX_VERTS = 49152;
+    private static final int MAX_VERTS = 65536;
     private static final FloatBuffer VERT_BUF = BufferUtils.createFloatBuffer(MAX_VERTS * 6);
+    private static final ByteBuffer COLOR_MASK_BUF = BufferUtils.createByteBuffer(16);
     private static int vertCount = 0;
 
     private static boolean menuOpen = false;
@@ -103,6 +107,7 @@ public final class BstDlssHudRenderer {
         g(',', ".....", ".....", ".....", ".....", ".....", "..#..", ".#...");
         g(':', ".....", "..##.", "..##.", ".....", "..##.", "..##.", ".....");
         g('-', ".....", ".....", ".....", "#####", ".....", ".....", ".....");
+        g('—', ".....", ".....", ".....", "#####", ".....", ".....", ".....");
         g('+', ".....", "..#..", "..#..", "#####", "..#..", "..#..", ".....");
         g('/', "....#", "...#.", "...#.", "..#..", ".#...", ".#...", "#....");
         g('|', "..#..", "..#..", "..#..", "..#..", "..#..", "..#..", "..#..");
@@ -123,6 +128,8 @@ public final class BstDlssHudRenderer {
         g('\'', "..##.", "..##.", ".#...", ".....", ".....", ".....", ".....");
         g('\"', ".#.#.", ".#.#.", ".....", ".....", ".....", ".....", ".....");
         g('#', ".#.#.", "#####", ".#.#.", ".#.#.", "#####", ".#.#.", ".....");
+        g('@', ".###.", "#...#", "#.###", "#.###", "#....", "#....", ".####");
+        g('$', ".####", "#.#..", ".###.", "..#.#", "####.", "..#..", ".....");
 
         // Latin A-Z
         g('A', ".###.", "#...#", "#...#", "#####", "#...#", "#...#", "#...#");
@@ -254,14 +261,19 @@ public final class BstDlssHudRenderer {
                 savedCursorMode = GLFW.glfwGetInputMode(glfwWindow, GLFW.GLFW_CURSOR);
                 GLFW.glfwSetInputMode(glfwWindow, GLFW.GLFW_CURSOR, GLFW.GLFW_CURSOR_NORMAL);
             } else {
-                GLFW.glfwSetInputMode(glfwWindow, GLFW.GLFW_CURSOR, savedCursorMode);
+                // Ensure pause / title screens never lose mouse cursor when closing DLSS panel
+                if (McRuntimeBridge.isScreenOpen()) {
+                    GLFW.glfwSetInputMode(glfwWindow, GLFW.GLFW_CURSOR, GLFW.GLFW_CURSOR_NORMAL);
+                } else {
+                    GLFW.glfwSetInputMode(glfwWindow, GLFW.GLFW_CURSOR, savedCursorMode);
+                }
             }
         }
     }
 
     public static void showToast(String message) {
         toastMessage = message;
-        toastExpireTimeMs = System.currentTimeMillis() + 3000L;
+        toastExpireTimeMs = System.currentTimeMillis() + 3500L;
     }
 
     public static void renderOverlayAndMenu(
@@ -277,8 +289,13 @@ public final class BstDlssHudRenderer {
         long now = System.currentTimeMillis();
         boolean hasToast = (now < toastExpireTimeMs && toastMessage != null && !toastMessage.isEmpty());
         boolean screenOpen = McRuntimeBridge.isScreenOpen();
+        boolean showConflictModal =
+            !McRuntimeBridge.isInWorld() &&
+            !McRuntimeBridge.isLoadingOverlayActive() &&
+            McRuntimeBridge.isGameReady() &&
+            ModCompatibilityManager.shouldShowStartupConflictModal();
 
-        if (!cfg.isShowTelemetryOverlay() && !menuOpen && !hasToast && !screenOpen) {
+        if (!cfg.isShowTelemetryOverlay() && !menuOpen && !hasToast && !screenOpen && !showConflictModal) {
             return;
         }
 
@@ -286,10 +303,22 @@ public final class BstDlssHudRenderer {
         double[] myArr = new double[1];
         boolean mouseClicked = false;
         if (glfwWindow != 0L) {
+            int[] winW = new int[1];
+            int[] winH = new int[1];
+            GLFW.glfwGetWindowSize(glfwWindow, winW, winH);
             GLFW.glfwGetCursorPos(glfwWindow, mxArr, myArr);
+            // Fix Windows High-DPI scaling mismatch between GLFW screen coordinates and framebuffer dimensions
+            if (winW[0] > 0 && winH[0] > 0) {
+                mxArr[0] = mxArr[0] * ((double) screenW / (double) winW[0]);
+                myArr[0] = myArr[0] * ((double) screenH / (double) winH[0]);
+            }
             boolean down = GLFW.glfwGetMouseButton(glfwWindow, GLFW.GLFW_MOUSE_BUTTON_LEFT) == GLFW.GLFW_PRESS;
             mouseClicked = (down && !prevMouseDown);
             prevMouseDown = down;
+
+            if (showConflictModal && GLFW.glfwGetInputMode(glfwWindow, GLFW.GLFW_CURSOR) != GLFW.GLFW_CURSOR_NORMAL) {
+                GLFW.glfwSetInputMode(glfwWindow, GLFW.GLFW_CURSOR, GLFW.GLFW_CURSOR_NORMAL);
+            }
         }
         float mx = (float) mxArr[0];
         float my = (float) myArr[0];
@@ -307,8 +336,8 @@ public final class BstDlssHudRenderer {
         if (cfg.isShowTelemetryOverlay()) {
             float bx = 10.0f;
             float by = 10.0f;
-            float bw = 490.0f;
-            float bh = 106.0f;
+            float bw = 510.0f;
+            float bh = UpdateChecker.isUpdateAvailable() ? 124.0f : 106.0f;
 
             drawRect(bx, by, bw, bh, 0.04f, 0.06f, 0.09f, 0.86f);
             drawRect(bx, by, 4.0f, bh, 0.46f, 0.80f, 0.05f, 1.0f);
@@ -333,11 +362,16 @@ public final class BstDlssHudRenderer {
             String archLine = I18n.format("hud.arch",
                 rtxTag, Math.round(cfg.getSharpness() * 100.0f));
             drawText(archLine, bx + 12, by + 84, 1.5f, 0.75f, 0.80f, 0.88f, 1.0f);
-        } else if (screenOpen && !menuOpen) {
-            // Discreet Corner Tab Button in Minecraft Menu (Pause Menu / Title Screen)
+
+            if (UpdateChecker.isUpdateAvailable()) {
+                drawText(I18n.format("menu.update_badge", UpdateChecker.getLatestVersion()),
+                    bx + 12, by + 103, 1.5f, 0.95f, 0.85f, 0.20f, 1.0f);
+            }
+        } else if (screenOpen && !menuOpen && !showConflictModal) {
+            boolean hasUpd = UpdateChecker.isUpdateAvailable();
             float tabX = 10.0f;
             float tabY = 10.0f;
-            float tabW = 96.0f;
+            float tabW = hasUpd ? 108.0f : 96.0f;
             float tabH = 24.0f;
             boolean tabHovered = (mx >= tabX && mx <= tabX + tabW && my >= tabY && my <= tabY + tabH);
             if (tabHovered) {
@@ -348,28 +382,83 @@ public final class BstDlssHudRenderer {
                 }
             } else {
                 drawRect(tabX, tabY, tabW, tabH, 0.06f, 0.09f, 0.14f, 0.88f);
-                drawRect(tabX, tabY, 3.5f, tabH, 0.40f, 0.75f, 0.10f, 0.95f);
+                drawRect(tabX, tabY, 3.5f, tabH, hasUpd ? 0.95f : 0.40f, hasUpd ? 0.80f : 0.75f, 0.10f, 0.95f);
             }
-            drawText(I18n.get("tab.icon"), tabX + 10.0f, tabY + 6.0f, 1.4f, 0.88f, 0.98f, 0.88f, 1.0f);
+            drawText(hasUpd ? I18n.get("tab.icon_update") : I18n.get("tab.icon"),
+                tabX + 10.0f, tabY + 6.0f, 1.4f, hasUpd ? 1.0f : 0.88f, 0.98f, hasUpd ? 0.45f : 0.88f, 1.0f);
         }
 
         // 2. Toast notification (top-center)
         if (hasToast) {
-            float tw = Math.max(340.0f, toastMessage.length() * 12.0f + 32.0f);
+            float tw = Math.max(360.0f, toastMessage.length() * 11.5f + 36.0f);
+            tw = Math.min(tw, screenW - 24.0f);
             float th = 38.0f;
             float tx = (screenW - tw) * 0.5f;
             float ty = 20.0f;
             drawRect(tx, ty, tw, th, 0.05f, 0.09f, 0.05f, 0.92f);
             drawRect(tx, ty, tw, 3.0f, 0.46f, 0.85f, 0.05f, 1.0f);
-            drawText(toastMessage.toUpperCase(Locale.ROOT), tx + 16.0f, ty + 12.0f, 2.0f, 0.65f, 1.0f, 0.35f, 1.0f);
+            drawText(toastMessage.toUpperCase(Locale.ROOT), tx + 16.0f, ty + 12.0f, 1.75f, 0.65f, 1.0f, 0.35f, 1.0f);
         }
 
-        // 3. Interactive BST DLSS RTX Control Panel (F8)
-        if (menuOpen) {
+        // 3. Startup Conflicting Optimization Mods Modal (At Your Own Risk)
+        if (showConflictModal) {
+            renderConflictWarningModal(screenW, screenH, mx, my, mouseClicked);
+        } else if (menuOpen) {
+            // 4. Interactive BST DLSS RTX Control Panel (F8)
             renderControlPanel(glfwWindow, screenW, screenH, renderW, renderH, usingHardwareNgx, gpuName, dlssVer, rtxSeries, mx, my, mouseClicked);
         }
 
         flushUiBatch(screenW, screenH);
+    }
+
+    private static void renderConflictWarningModal(int screenW, int screenH, float mx, float my, boolean mouseClicked) {
+        float mw = Math.min(screenW - 32.0f, 760.0f);
+        float mh = Math.min(screenH - 32.0f, 290.0f);
+        float px = (screenW - mw) * 0.5f;
+        float py = (screenH - mh) * 0.5f;
+
+        drawRect(0, 0, screenW, screenH, 0.0f, 0.0f, 0.0f, 0.72f);
+        drawRect(px, py, mw, mh, 0.10f, 0.08f, 0.06f, 0.97f);
+        drawRect(px, py, mw, 5.0f, 0.95f, 0.55f, 0.10f, 1.0f);
+
+        drawText(I18n.get("compat.modal.title"), px + 22, py + 18, 1.85f, 1.0f, 0.70f, 0.18f, 1.0f);
+
+        String modListStr = I18n.format("compat.modal.detected",
+            ModCompatibilityManager.getConflictDisplayNamesJoined().toUpperCase(Locale.ROOT));
+        if (modListStr.length() > 68) {
+            modListStr = modListStr.substring(0, 65) + "...";
+        }
+        drawText(modListStr, px + 22, py + 48, 1.55f, 1.0f, 0.90f, 0.55f, 1.0f);
+
+        drawText(I18n.get("compat.modal.line1"), px + 22, py + 86, 1.50f, 0.94f, 0.94f, 0.96f, 1.0f);
+        drawText(I18n.get("compat.modal.line2"), px + 22, py + 112, 1.50f, 0.98f, 0.75f, 0.45f, 1.0f);
+        drawText(I18n.get("compat.modal.line3"), px + 22, py + 138, 1.50f, 0.72f, 0.95f, 0.72f, 1.0f);
+
+        float colW = (mw - 56.0f) * 0.5f;
+        float leftX = px + 22.0f;
+        float rightX = px + 34.0f + colW;
+        float btnY = py + mh - 60.0f;
+        float btnH = 38.0f;
+
+        if (drawWarningButton(leftX, btnY, colW, btnH, I18n.get("compat.modal.btn_accept"), mx, my, mouseClicked)) {
+            ModCompatibilityManager.acknowledgeForThisSession();
+        }
+        if (drawButton(rightX, btnY, colW, btnH, I18n.get("compat.modal.btn_dont_show"), mx, my, mouseClicked)) {
+            ModCompatibilityManager.acceptOwnRiskPermanently();
+        }
+    }
+
+    private static boolean drawWarningButton(float x, float y, float w, float h, String label, float mx, float my, boolean clicked) {
+        boolean hovered = (mx >= x && mx <= x + w && my >= y && my <= y + h);
+        if (hovered) {
+            drawRect(x, y, w, h, 0.48f, 0.25f, 0.08f, 0.96f);
+            drawRect(x, y, 4.0f, h, 1.0f, 0.68f, 0.15f, 1.0f);
+        } else {
+            drawRect(x, y, w, h, 0.28f, 0.16f, 0.08f, 0.94f);
+            drawRect(x, y, 3.0f, h, 0.92f, 0.52f, 0.12f, 1.0f);
+        }
+        drawText(label, x + 12.0f, y + (h - 11.0f) * 0.5f, 1.48f, 1.0f, 0.95f, 0.85f, 1.0f);
+        return hovered && clicked;
     }
 
     private static void renderControlPanel(
@@ -382,8 +471,8 @@ public final class BstDlssHudRenderer {
     ) {
         BstDlssConfig cfg = BstDlssConfig.get();
 
-        float pw = Math.min(screenW - 24.0f, 820.0f);
-        float ph = Math.min(screenH - 24.0f, 410.0f);
+        float pw = Math.min(screenW - 24.0f, 840.0f);
+        float ph = Math.min(screenH - 24.0f, UpdateChecker.isUpdateAvailable() ? 450.0f : 430.0f);
         float px = (screenW - pw) * 0.5f;
         float py = (screenH - ph) * 0.5f;
 
@@ -400,14 +489,19 @@ public final class BstDlssHudRenderer {
                 renderW, renderH, screenW, screenH),
             px + 18, py + 54, 1.45f, 0.65f, 0.95f, 0.65f, 1.0f);
 
+        // Compatibility summary badge
+        boolean hasConf = ModCompatibilityManager.hasConflicts();
+        drawText(ModCompatibilityManager.getLocalizedAdaptiveSummary(),
+            px + 18, py + 72, 1.40f, hasConf ? 0.98f : 0.55f, hasConf ? 0.78f : 0.95f, hasConf ? 0.35f : 0.65f, 1.0f);
+
         float colW = (pw - 48.0f) * 0.5f;
         float leftX = px + 18.0f;
         float rightX = px + 30.0f + colW;
         float btnH = 34.0f;
-        float gapY = 42.0f;
-        float startY = py + 80.0f;
+        float gapY = 41.0f;
+        float startY = py + 94.0f;
 
-        // --- LEFT COLUMN: DLSS & IMAGE SHARPNESS ---
+        // --- LEFT COLUMN: DLSS & CRYSTAL HORIZON SHARPNESS ---
         if (drawButton(leftX, startY, colW, btnH,
             I18n.format("menu.btn.mode", cfg.getQualityMode().getDisplayName().toUpperCase(Locale.ROOT)), mx, my, mouseClicked)) {
             cfg.setQualityMode(cfg.getQualityMode().next());
@@ -420,22 +514,26 @@ public final class BstDlssHudRenderer {
         if (drawButton(leftX, startY + gapY * 2, colW, btnH,
             I18n.format("menu.btn.sharpness", sharpPct), mx, my, mouseClicked)) {
             float nextSharp = cfg.getSharpness() + 0.10f;
-            if (nextSharp > 0.65f) nextSharp = 0.0f;
+            if (nextSharp > 0.75f) nextSharp = 0.0f;
             cfg.setSharpness(Math.round(nextSharp * 100.0f) / 100.0f);
         }
+        boolean crispActive = cfg.isPixelArtCrispFilter() && cfg.isDistantHorizonCrisp();
         if (drawButton(leftX, startY + gapY * 3, colW, btnH,
-            I18n.format("menu.btn.mipmapping", cfg.isPixelArtCrispFilter() ? I18n.get("menu.mipmapping.crisp") : I18n.get("menu.mipmapping.standard")), mx, my, mouseClicked)) {
-            cfg.setPixelArtCrispFilter(!cfg.isPixelArtCrispFilter());
+            I18n.format("menu.btn.mipmapping", crispActive ? I18n.get("menu.mipmapping.crisp") : I18n.get("menu.mipmapping.standard")), mx, my, mouseClicked)) {
+            boolean next = !crispActive;
+            cfg.setPixelArtCrispFilter(next);
+            cfg.setDistantHorizonCrisp(next);
         }
         if (drawButton(leftX, startY + gapY * 4, colW, btnH,
             I18n.format("menu.btn.engine", cfg.isPreferHardwareNgx() ? I18n.get("menu.engine.tensor") : I18n.get("menu.engine.easu")), mx, my, mouseClicked)) {
             cfg.setPreferHardwareNgx(!cfg.isPreferHardwareNgx());
         }
 
-        // --- RIGHT COLUMN: TURBO FPS BOOST SUITE (NON-CONFLICTING) ---
+        // --- RIGHT COLUMN: TURBO FPS BOOST SUITE ---
         if (drawButton(rightX, startY, colW, btnH,
             I18n.format("menu.btn.fps_uncap", cfg.isTurboFpsUncap() ? I18n.get("menu.status.uncapped") : I18n.get("status.off")), mx, my, mouseClicked)) {
             cfg.setTurboFpsUncap(!cfg.isTurboFpsUncap());
+            McRuntimeBridge.resetSwapIntervalState();
         }
         if (drawButton(rightX, startY + gapY, colW, btnH,
             I18n.format("menu.btn.entity_boost", cfg.isSmartEntityBoost() ? I18n.get("menu.status.max_fps") : I18n.get("status.off")), mx, my, mouseClicked)) {
@@ -465,8 +563,13 @@ public final class BstDlssHudRenderer {
             toggleMenu(glfwWindow);
         }
 
+        if (UpdateChecker.isUpdateAvailable()) {
+            drawText(I18n.format("menu.update_badge", UpdateChecker.getLatestVersion()),
+                px + 18, py + ph - 38.0f, 1.45f, 0.98f, 0.85f, 0.25f, 1.0f);
+        }
+
         drawText(I18n.get("menu.footer"),
-            px + 18, py + ph - 20.0f, 1.45f, 0.70f, 0.78f, 0.86f, 1.0f);
+            px + 18, py + ph - 18.0f, 1.40f, 0.70f, 0.78f, 0.86f, 1.0f);
     }
 
     private static boolean drawButton(
@@ -481,7 +584,7 @@ public final class BstDlssHudRenderer {
             drawRect(x, y, w, h, 0.13f, 0.16f, 0.22f, 0.92f);
             drawRect(x, y, 3.0f, h, 0.35f, 0.55f, 0.10f, 1.0f);
         }
-        drawText(label, x + 14.0f, y + (h - 12.0f) * 0.5f, 1.70f, 0.95f, 0.98f, 1.0f, 1.0f);
+        drawText(label, x + 12.0f, y + (h - 11.0f) * 0.5f, 1.55f, 0.95f, 0.98f, 1.0f, 1.0f);
         return hovered && clicked;
     }
 
@@ -525,17 +628,34 @@ public final class BstDlssHudRenderer {
         if (vertCount == 0) return;
         VERT_BUF.flip();
 
-        boolean blendWasEnabled = GL11.glIsEnabled(GL11.GL_BLEND);
-        boolean depthWasEnabled = GL11.glIsEnabled(GL11.GL_DEPTH_TEST);
-        boolean cullWasEnabled  = GL11.glIsEnabled(GL11.GL_CULL_FACE);
-        int prevProgram         = GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM);
-        int prevVao             = GL11.glGetInteger(GL30.GL_VERTEX_ARRAY_BINDING);
-        int prevArrayBuf        = GL11.glGetInteger(GL15.GL_ARRAY_BUFFER_BINDING);
+        boolean blendWasEnabled   = GL11.glIsEnabled(GL11.GL_BLEND);
+        boolean depthWasEnabled   = GL11.glIsEnabled(GL11.GL_DEPTH_TEST);
+        boolean cullWasEnabled    = GL11.glIsEnabled(GL11.GL_CULL_FACE);
+        boolean scissorWasEnabled = GL11.glIsEnabled(GL11.GL_SCISSOR_TEST);
+        boolean depthMaskWasOn    = GL11.glGetBoolean(GL11.GL_DEPTH_WRITEMASK);
+        int prevBlendSrcRgb       = GL11.glGetInteger(GL14.GL_BLEND_SRC_RGB);
+        int prevBlendDstRgb       = GL11.glGetInteger(GL14.GL_BLEND_DST_RGB);
+        int prevBlendSrcAlpha     = GL11.glGetInteger(GL14.GL_BLEND_SRC_ALPHA);
+        int prevBlendDstAlpha     = GL11.glGetInteger(GL14.GL_BLEND_DST_ALPHA);
+
+        COLOR_MASK_BUF.clear();
+        GL11.glGetBooleanv(GL11.GL_COLOR_WRITEMASK, COLOR_MASK_BUF);
+        boolean cmR = COLOR_MASK_BUF.get(0) != 0;
+        boolean cmG = COLOR_MASK_BUF.get(1) != 0;
+        boolean cmB = COLOR_MASK_BUF.get(2) != 0;
+        boolean cmA = COLOR_MASK_BUF.get(3) != 0;
+
+        int prevProgram   = GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM);
+        int prevVao       = GL11.glGetInteger(GL30.GL_VERTEX_ARRAY_BINDING);
+        int prevArrayBuf  = GL11.glGetInteger(GL15.GL_ARRAY_BUFFER_BINDING);
 
         GL11.glEnable(GL11.GL_BLEND);
-        GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
+        GL14.glBlendFuncSeparate(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA, GL11.GL_ONE, GL11.GL_ONE_MINUS_SRC_ALPHA);
         GL11.glDisable(GL11.GL_DEPTH_TEST);
         GL11.glDisable(GL11.GL_CULL_FACE);
+        GL11.glDisable(GL11.GL_SCISSOR_TEST);
+        GL11.glDepthMask(false);
+        GL11.glColorMask(true, true, true, true);
 
         GL20.glUseProgram(uiProg);
         GL20.glUniform2f(uScreenSize, (float) screenW, (float) screenH);
@@ -549,8 +669,12 @@ public final class BstDlssHudRenderer {
         GL30.glBindVertexArray(prevVao);
         GL20.glUseProgram(prevProgram);
 
-        if (!blendWasEnabled) GL11.glDisable(GL11.GL_BLEND);
-        if (depthWasEnabled)  GL11.glEnable(GL11.GL_DEPTH_TEST);
-        if (cullWasEnabled)   GL11.glEnable(GL11.GL_CULL_FACE);
+        GL11.glColorMask(cmR, cmG, cmB, cmA);
+        GL11.glDepthMask(depthMaskWasOn);
+        GL14.glBlendFuncSeparate(prevBlendSrcRgb, prevBlendDstRgb, prevBlendSrcAlpha, prevBlendDstAlpha);
+        if (!blendWasEnabled)  GL11.glDisable(GL11.GL_BLEND);
+        if (depthWasEnabled)   GL11.glEnable(GL11.GL_DEPTH_TEST);
+        if (cullWasEnabled)    GL11.glEnable(GL11.GL_CULL_FACE);
+        if (scissorWasEnabled) GL11.glEnable(GL11.GL_SCISSOR_TEST);
     }
 }

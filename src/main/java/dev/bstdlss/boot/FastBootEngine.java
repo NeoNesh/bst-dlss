@@ -1,6 +1,7 @@
 package dev.bstdlss.boot;
 
 import dev.bstdlss.bridge.McRuntimeBridge;
+import dev.bstdlss.compat.ModCompatibilityManager;
 import dev.bstdlss.config.BstDlssConfig;
 import dev.bstdlss.nativebridge.BstDlssNative;
 import org.lwjgl.glfw.GLFW;
@@ -62,14 +63,19 @@ public final class FastBootEngine {
         BOOT_START_NANO.set(System.nanoTime());
         System.out.println("[BST DLSS] Fast Boot Engine starting... (Turbo Startup & Launch Accelerator)");
 
-        // 1. Lazy / Async DataFixerUpper (DFU) Optimization
-        optimizeDataFixers();
+        boolean deferConflictingBootHooks = ModCompatibilityManager.isBootOptimizerPresent();
+        if (!deferConflictingBootHooks) {
+            // 1. Lazy / Async DataFixerUpper (DFU) Optimization
+            optimizeDataFixers();
 
-        // 2. Tune Asset / Model Loader Thread Priorities & start watchdog
-        tuneWorkerThreadPriorities();
-        startPriorityWatchdog();
+            // 2. Tune Asset / Model Loader Thread Priorities & start watchdog
+            tuneWorkerThreadPriorities();
+            startPriorityWatchdog();
+        } else {
+            System.out.println("[BST DLSS] Fast Boot: Third-party boot/CPU optimizer detected; deferring DFU/thread hooks to avoid conflict while preserving native pre-warm.");
+        }
 
-        // 3. Asynchronous Native & Direct3D 11 Pre-warming
+        // 3. Asynchronous Native & Direct3D 11 Pre-warming (never conflicts!)
         prewarmNativeAndDirect3D(gameDir);
     }
 

@@ -15,7 +15,6 @@ public class MatrixTest {
             45.0f, 10.0f, 100.0f, 64.0f, -200.0f
         );
 
-        // When stationary, m must be identity
         for (int row = 0; row < 4; row++) {
             for (int col = 0; col < 4; col++) {
                 float expected = (row == col) ? 1.0f : 0.0f;
@@ -47,11 +46,9 @@ public class MatrixTest {
             45.0f, 0.0f, 0.0f, 0.0f, 0.0f
         );
 
-        // A point straight ahead in current frame: NDC (0, 0, 0.5, 1)
-        float[] clip = transform(m, 0.0f, 0.0f, 0.5f, 1.0f);
+        float[] clip = transform(m, 0.0f, 0.0f, 0.9f, 1.0f);
         float prevNdcX = clip[0] / clip[3];
-        // When turning right, object should have been to the RIGHT (+X in previous frame)
-        assertTrue(prevNdcX > 0.0f, "Object should be at positive NDC X in previous frame: " + prevNdcX);
+        assertTrue(prevNdcX > 0.0f, "Turning right means object was to the RIGHT (+X) in previous frame: " + prevNdcX);
     }
 
     @Test
@@ -63,11 +60,35 @@ public class MatrixTest {
             0.0f, 10.0f, 0.0f, 0.0f, 0.0f
         );
 
-        // A point straight ahead in current frame: NDC (0, 0, 0.5, 1)
-        float[] clip = transform(m, 0.0f, 0.0f, 0.5f, 1.0f);
+        float[] clip = transform(m, 0.0f, 0.0f, 0.9f, 1.0f);
         float prevNdcY = clip[1] / clip[3];
-        // When pitching down, looking at current point means in previous frame (looking higher) the point was LOWER (-Y)
-        assertTrue(prevNdcY < 0.0f, "Object should be at negative NDC Y in previous frame: " + prevNdcY);
+        assertTrue(prevNdcY < 0.0f, "Pitching down means object was LOWER (-Y) in previous frame: " + prevNdcY);
+    }
+
+    @Test
+    public void testForwardTranslationExpandsAndWestStrafeReprojectsCleanly() {
+        // Player facing South (yaw=0, +Z) walks forward (+Z) -> point ahead in upper-right quadrant (0.4, 0.4) was closer to center in previous frame
+        Matrix4 mForward = Matrix4.computeClipToPrevClip(
+            70.0f, 1.777f, 0.05f, 1000.0f,
+            0.0f, 0.0f, 0.0f, 0.0f, 1.0f,
+            0.0f, 0.0f, 0.0f, 0.0f, 0.0f
+        );
+        float[] clipFwd = transform(mForward, 0.4f, 0.4f, 0.98f, 1.0f);
+        float prevNdcX = clipFwd[0] / clipFwd[3];
+        float prevNdcY = clipFwd[1] / clipFwd[3];
+        assertTrue(prevNdcX > 0.0f && prevNdcX < 0.4f, "Walking forward shifts previous NDC inward toward center X: " + prevNdcX);
+        assertTrue(prevNdcY > 0.0f && prevNdcY < 0.4f, "Walking forward shifts previous NDC inward toward center Y: " + prevNdcY);
+
+        // Player facing South (yaw=0) strafes Right (-X in Minecraft world space):
+        // stationary object at screen center (0, 0) was previously to the RIGHT (+X NDC)
+        Matrix4 mStrafeRight = Matrix4.computeClipToPrevClip(
+            70.0f, 1.777f, 0.05f, 1000.0f,
+            0.0f, 0.0f, -0.5f, 0.0f, 0.0f,
+            0.0f, 0.0f, 0.0f, 0.0f, 0.0f
+        );
+        float[] clipStrafe = transform(mStrafeRight, 0.0f, 0.0f, 0.95f, 1.0f);
+        float strafePrevX = clipStrafe[0] / clipStrafe[3];
+        assertTrue(strafePrevX > 0.0f, "Strafing right (-X) means center object was previously to the right (+X NDC): " + strafePrevX);
     }
 
     private static float[] transform(Matrix4 mat, float x, float y, float z, float w) {

@@ -2,13 +2,17 @@
   "fastBoot": true,
   "qualityMode": "QUALITY",
   "dlssPreset": "PRESET_E",
-  "sharpness": 0.20,
+  "sharpness": 0.25,
   "frameGenerationEnabled": false,
   "turboFpsUncap": true,
   "smartEntityBoost": true,
   "chunkSimulationBoost": true,
   "reflexLowLatency": true,
   "pixelArtCrispFilter": true,
+  "distantHorizonCrisp": true,
   "showTelemetryOverlay": false,
-  "preferHardwareNgx": true
+  "preferHardwareNgx": true,
+  "checkUpdates": true,
+  "showConflictWarning": true,
+  "acceptedConflictSignature": ""
 }

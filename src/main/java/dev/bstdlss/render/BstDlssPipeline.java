@@ -2,12 +2,14 @@ package dev.bstdlss.render;
 
 import dev.bstdlss.boot.FastBootEngine;
 import dev.bstdlss.bridge.McRuntimeBridge;
+import dev.bstdlss.compat.ModCompatibilityManager;
 import dev.bstdlss.config.BstDlssConfig;
 import dev.bstdlss.config.DlssPreset;
 import dev.bstdlss.config.DlssQualityMode;
 import dev.bstdlss.gui.BstDlssHudRenderer;
 import dev.bstdlss.i18n.I18n;
 import dev.bstdlss.nativebridge.BstDlssNative;
+import dev.bstdlss.update.UpdateChecker;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.glfw.GLFW;
 import org.lwjgl.opengl.GL11;
@@ -22,7 +24,9 @@ import java.nio.ByteBuffer;
 import java.nio.IntBuffer;
 
 /**
- * Core Per-Frame Orchestrator for BST DLSS (RTX 20xx - 50xx Hardware NGX + Turbo FPS Boost).
+ * Core Per-Frame Orchestrator for BST DLSS (RTX 20xx - 50xx Hardware NGX + Crystal Horizon Clarity).
+ * Features exact 4x4 3D reprojection, Mipmap LOD Bias + Anisotropy, strict FBO ownership checks,
+ * dimension-transition reset, UpdateChecker chat/toast alerts, and full OpenGL state preservation.
  */
 public final class BstDlssPipeline {
     private static boolean initialized = false;
@@ -34,6 +38,8 @@ public final class BstDlssPipeline {
     private static int fpsFrameCounter = 0;
     private static long fpsTimerMs = System.currentTimeMillis();
     private static long lastBoostApplyMs = 0L;
+    private static long lastLodApplyMs = 0L;
+    private static float lastAppliedLodBias = 999.0f;
 
     // Hotkey edge-detection states
     private static boolean prevKeyF8 = false;
@@ -43,6 +49,8 @@ public final class BstDlssPipeline {
 
     // Frame state tracking
     private static boolean wasInWorld = false;
+    private static int lastLevelIdentityHash = 0;
+    private static boolean updateNotifiedInWorld = false;
     private static boolean worldDownscaledThisFrame = false;
     private static boolean worldUpscaledThisFrame = false;
     private static boolean resetHistoryNextFrame = true;
@@ -71,10 +79,11 @@ public final class BstDlssPipeline {
     private static int glHistoryTex = 0;
     private static boolean ownsFallbackTextures = false;
 
-    // Camera pose tracking for 6-DOF motion vectors
+    // Camera pose tracking for exact 6-DOF Matrix4 reprojection
     private static final float[] currPose = new float[5];
     private static final float[] prevPose = new float[5];
     private static final ByteBuffer COLOR_MASK_BUF = BufferUtils.createByteBuffer(16);
+    private static final IntBuffer VIEWPORT_BUF = BufferUtils.createIntBuffer(4);
 
     private BstDlssPipeline() {
     }
@@ -85,10 +94,27 @@ public final class BstDlssPipeline {
 
         File gameDir = McRuntimeBridge.getGameDirectory();
         BstDlssConfig.get().load(gameDir);
+        ModCompatibilityManager.scanAndWarnAtStartup();
         FastBootEngine.start(gameDir);
+        UpdateChecker.startAsync();
         if (FastBootEngine.isCompleted() || !BstDlssConfig.get().isFastBoot()) {
             BstDlssNative.loadAndInit(gameDir);
         }
+    }
+
+    /**
+     * Computes NVIDIA-recommended negative Mipmap LOD bias for current internal resolution ratio
+     * plus crispness offset so distant blocks never appear soft or muddy.
+     */
+    public static float computeRecommendedLodBias(int renderW, int outW, boolean crispEnabled) {
+        if (!crispEnabled || renderW <= 0 || outW <= 0) {
+            return 0.0f;
+        }
+        double ratio = Math.min(1.0d, (double) renderW / (double) outW);
+        float baseBias = (float) (Math.log(ratio) / Math.log(2.0d));
+        // Slight extra negative offset (-0.45) sharpens far voxel textures & foliage cleanly
+        float bias = baseBias - 0.45f;
+        return clamp(bias, -1.75f, -0.35f);
     }
 
     public static void onFrameStart() {
@@ -135,11 +161,32 @@ public final class BstDlssPipeline {
         pollHotkeys(glfwWindow);
 
         boolean nowInWorld = McRuntimeBridge.isInWorld();
+        int currLevelHash = nowInWorld ? McRuntimeBridge.getLevelIdentityHash() : 0;
+
         if (nowInWorld && !wasInWorld) {
             wasInWorld = true;
+            lastLevelIdentityHash = currLevelHash;
+            resetHistoryNextFrame = true;
             BstDlssHudRenderer.showToast(I18n.get("toast.welcome"));
+        } else if (nowInWorld && currLevelHash != 0 && currLevelHash != lastLevelIdentityHash) {
+            // Dimension transition (Overworld <-> Nether <-> End <-> Modded Dimension)
+            lastLevelIdentityHash = currLevelHash;
+            resetHistoryNextFrame = true;
         } else if (!nowInWorld) {
             wasInWorld = false;
+            lastLevelIdentityHash = 0;
+            updateNotifiedInWorld = false;
+        }
+
+        // Notify player once upon entering a world if an update is available on Modrinth
+        if (nowInWorld && !updateNotifiedInWorld && UpdateChecker.isUpdateAvailable()) {
+            updateNotifiedInWorld = true;
+            String latest = UpdateChecker.getLatestVersion();
+            BstDlssHudRenderer.showToast(I18n.format("toast.update_available", latest));
+            McRuntimeBridge.sendLocalChatMessage(
+                I18n.format("chat.update_available", latest, UpdateChecker.MODRINTH_VERSIONS_PAGE),
+                UpdateChecker.MODRINTH_VERSIONS_PAGE
+            );
         }
 
         worldDownscaledThisFrame = false;
@@ -156,10 +203,18 @@ public final class BstDlssPipeline {
         currentOutH = outH;
 
         DlssQualityMode mode = cfg.getQualityMode();
-        if (!mode.isEnabled() || !McRuntimeBridge.isInWorld()) {
+        boolean vulkanBypass = ModCompatibilityManager.isVulkanModPresent();
+        if (vulkanBypass || !mode.isEnabled() || !nowInWorld) {
             currentRenderW = outW;
             currentRenderH = outH;
-            McRuntimeBridge.setWorldRenderResolution(rt, outW, outH);
+            if (!vulkanBypass) {
+                McRuntimeBridge.setWorldRenderResolution(rt, outW, outH);
+            }
+            if (!mode.isEnabled() && lastAppliedLodBias != 0.0f && nowMs - lastLodApplyMs >= 1000L) {
+                lastLodApplyMs = nowMs;
+                lastAppliedLodBias = 0.0f;
+                McRuntimeBridge.applyTextureLodBias(0.0f, 1.0f);
+            }
             resetHistoryNextFrame = true;
             return;
         }
@@ -169,18 +224,27 @@ public final class BstDlssPipeline {
         currentRenderW = renderW;
         currentRenderH = renderH;
 
+        // Periodically apply Negative Texture Mipmap LOD Bias + 16x Anisotropic Filtering on world atlases
+        boolean crispDesired = cfg.isPixelArtCrispFilter() && cfg.isDistantHorizonCrisp();
+        float targetBias = computeRecommendedLodBias(renderW, outW, crispDesired);
+        if (Math.abs(targetBias - lastAppliedLodBias) > 0.05f || (nowMs - lastLodApplyMs >= 2500L)) {
+            lastLodApplyMs = nowMs;
+            lastAppliedLodBias = targetBias;
+            McRuntimeBridge.applyTextureLodBias(targetBias, crispDesired ? 16.0f : 1.0f);
+        }
+
         McRuntimeBridge.setWorldRenderResolution(rt, renderW, renderH);
         worldDownscaledThisFrame = true;
     }
 
     /**
-     * Called inside GameRenderer.renderLevel (on ViewportEvent / RenderLevelStageEvent) to ensure
-     * the 3D world viewport and block atlas mipmap bias stay locked for crisp distant blocks.
+     * Called inside GameRenderer.renderLevel to maintain reduced internal resolution
+     * ONLY while a Minecraft main/world FBO is bound (protects Create/Flywheel/Minimap offscreen FBOs).
      */
     public static void onWorldViewportLock() {
         if (!worldDownscaledThisFrame || worldUpscaledThisFrame) return;
         Object rt = McRuntimeBridge.getMainRenderTarget();
-        if (rt != null) {
+        if (rt != null && McRuntimeBridge.isMainOrWorldFramebufferBound(rt)) {
             McRuntimeBridge.setWorldRenderResolution(rt, currentRenderW, currentRenderH);
         }
     }
@@ -189,13 +253,17 @@ public final class BstDlssPipeline {
         if (!worldDownscaledThisFrame || worldUpscaledThisFrame) {
             return;
         }
-        worldUpscaledThisFrame = true;
-
         Object rt = McRuntimeBridge.getMainRenderTarget();
         if (rt == null) return;
 
-        // Immediately restore native resolution (currentOutW x currentOutH) on both RenderTarget and Window
-        // so the player's First-Person Hand and 2D HUD / Hotbar / Crosshair / Menus render at 100% native resolution!
+        // Protect custom offscreen FBOs rendered mid-frame by content mods
+        if (!McRuntimeBridge.isMainOrWorldFramebufferBound(rt)) {
+            return;
+        }
+
+        worldUpscaledThisFrame = true;
+
+        // Restore native resolution immediately so First-Person Hand, HUD, Chat & custom mod GUIs render at 100% native pixels
         McRuntimeBridge.setWorldRenderResolution(rt, currentOutW, currentOutH);
 
         int mainFboId = McRuntimeBridge.getRenderTargetFboId(rt);
@@ -212,7 +280,13 @@ public final class BstDlssPipeline {
             return;
         }
 
-        // Save full OpenGL state so Minecraft's GlStateManager cache is never desynchronized
+        // Full OpenGL state snapshot for 100% compatibility with all non-optimization content mods & shaderpacks
+        int prevDrawFbo = GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING);
+        int prevReadFbo = GL11.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING);
+        VIEWPORT_BUF.clear();
+        GL11.glGetIntegerv(GL11.GL_VIEWPORT, VIEWPORT_BUF);
+        int vpX = VIEWPORT_BUF.get(0), vpY = VIEWPORT_BUF.get(1), vpW = VIEWPORT_BUF.get(2), vpH = VIEWPORT_BUF.get(3);
+
         boolean depthTestWasOn = GL11.glIsEnabled(GL11.GL_DEPTH_TEST);
         boolean blendWasOn     = GL11.glIsEnabled(GL11.GL_BLEND);
         boolean cullWasOn      = GL11.glIsEnabled(GL11.GL_CULL_FACE);
@@ -228,14 +302,22 @@ public final class BstDlssPipeline {
         int prevProgram   = GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM);
         int prevVao       = GL11.glGetInteger(GL30.GL_VERTEX_ARRAY_BINDING);
         int prevActiveTex = GL11.glGetInteger(GL13.GL_ACTIVE_TEXTURE);
-        int prevSampler0  = GL11.glGetInteger(GL33.GL_SAMPLER_BINDING);
 
         GL13.glActiveTexture(GL13.GL_TEXTURE0);
-        int prevTex0 = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
+        int prevSampler0 = GL11.glGetInteger(GL33.GL_SAMPLER_BINDING);
+        int prevTex0     = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
+
         GL13.glActiveTexture(GL13.GL_TEXTURE1);
-        int prevTex1 = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
+        int prevSampler1 = GL11.glGetInteger(GL33.GL_SAMPLER_BINDING);
+        int prevTex1     = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
+
         GL13.glActiveTexture(GL13.GL_TEXTURE2);
-        int prevTex2 = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
+        int prevSampler2 = GL11.glGetInteger(GL33.GL_SAMPLER_BINDING);
+        int prevTex2     = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
+
+        GL13.glActiveTexture(GL13.GL_TEXTURE3);
+        int prevSampler3 = GL11.glGetInteger(GL33.GL_SAMPLER_BINDING);
+        int prevTex3     = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
 
         GL11.glDisable(GL11.GL_DEPTH_TEST);
         GL11.glDisable(GL11.GL_BLEND);
@@ -244,7 +326,7 @@ public final class BstDlssPipeline {
         GL11.glDepthMask(false);
         GL11.glColorMask(true, true, true, true);
 
-        // Compute 6-DOF camera velocity for per-pixel Motion Vectors
+        // Compute exact 6-DOF Matrix4 Reprojection (Clip -> Previous Clip)
         System.arraycopy(currPose, 0, prevPose, 0, 5);
         McRuntimeBridge.getCameraPose(currPose);
         if (resetHistoryNextFrame) {
@@ -257,38 +339,27 @@ public final class BstDlssPipeline {
         float dy = currPose[3] - prevPose[3];
         float dz = currPose[4] - prevPose[4];
 
-        // Guard against initial spawn, pause, or teleport jumps
-        if (resetHistoryNextFrame || Math.abs(deltaYawDeg) > 15.0f || Math.abs(deltaPitchDeg) > 15.0f || (dx * dx + dy * dy + dz * dz) > 4.0f) {
-            deltaYawDeg = 0.0f;
-            deltaPitchDeg = 0.0f;
-            dx = 0.0f;
-            dy = 0.0f;
-            dz = 0.0f;
+        // Guard against teleports, respawn, or pause screen resume jumps
+        if (resetHistoryNextFrame || Math.abs(deltaYawDeg) > 35.0f || Math.abs(deltaPitchDeg) > 35.0f || (dx * dx + dy * dy + dz * dz) > 9.0f) {
+            System.arraycopy(currPose, 0, prevPose, 0, 5);
         }
 
         float fovYDeg = McRuntimeBridge.getCameraFov();
         if (fovYDeg < 30.0f || fovYDeg > 150.0f) fovYDeg = 70.0f;
         float aspect = (float) currentRenderW / Math.max(1.0f, (float) currentRenderH);
-        float tanHalfFovY = (float) Math.tan(Math.toRadians(fovYDeg * 0.5f));
-        float tanHalfFovX = aspect * tanHalfFovY;
+        float zFar = Math.max(512.0f, McRuntimeBridge.getRenderDistanceChunks() * 16.0f * 4.0f);
 
-        // NVIDIA DLSS Motion Vector convention: (PreviousPixel - CurrentPixel)
-        // Turning right (deltaYaw > 0) -> previous was to the right (positive mvX)
-        // Looking down (deltaPitch > 0) -> previous was lower (negative mvY)
-        float rotNdcX = (float) Math.toRadians(deltaYawDeg) / Math.max(0.01f, tanHalfFovX);
-        float rotNdcY = -(float) Math.toRadians(deltaPitchDeg) / Math.max(0.01f, tanHalfFovY);
-
-        // Transform world movement to camera view space
-        float camYawRad = (float) Math.toRadians(currPose[0]);
-        float cosY = (float) Math.cos(camYawRad);
-        float sinY = (float) Math.sin(camYawRad);
-        float viewDx = cosY * dx - sinY * dz;
-        float viewDy = dy;
-        float viewDz = sinY * dx + cosY * dz;
-
-        float transNdcX = viewDx / Math.max(0.01f, tanHalfFovX);
-        float transNdcY = -viewDy / Math.max(0.01f, tanHalfFovY);
-        float transNdcZ = viewDz;
+        Matrix4 clipToPrevClip = Matrix4.computeClipToPrevClip(
+            fovYDeg, aspect, 0.05f, zFar,
+            currPose[0], currPose[1], currPose[2], currPose[3], currPose[4],
+            prevPose[0], prevPose[1], prevPose[2], prevPose[3], prevPose[4]
+        );
+        // Zero-translation rotation-only reprojection matrix for far horizon/sky pixels
+        Matrix4 clipToPrevClipRot = Matrix4.computeClipToPrevClip(
+            fovYDeg, aspect, 0.05f, zFar,
+            currPose[0], currPose[1], currPose[2], currPose[3], currPose[4],
+            prevPose[0], prevPose[1], currPose[2], currPose[3], currPose[4]
+        );
 
         float uvScaleX = (float) currentRenderW / (float) currentOutW;
         float uvScaleY = (float) currentRenderH / (float) currentOutH;
@@ -297,7 +368,7 @@ public final class BstDlssPipeline {
         float jitterY = 0.0f;
         frameIndex++;
 
-        // Step 1: MRT Extract Pass -> writes Color, R32F Depth, and RG16F Motion Vectors at (renderW x renderH)
+        // Step 1: MRT Extract Pass -> writes Color, R32F Depth, and exact 4x4 reprojection Motion Vectors
         GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, mrtExtractFbo);
         GL11.glViewport(0, 0, currentRenderW, currentRenderH);
         GlShaderManager.runMvExtractPass(
@@ -306,16 +377,14 @@ public final class BstDlssPipeline {
             uvScaleX, uvScaleY,
             currentRenderW, currentRenderH,
             jitterX, jitterY,
-            rotNdcX, rotNdcY,
-            transNdcX, transNdcY, transNdcZ,
-            cfg.isPixelArtCrispFilter()
+            clipToPrevClip,
+            clipToPrevClipRot
         );
 
-        // Unbind MRT FBO and flush pipeline before NGX or fallback evaluate
         GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, 0);
         GL11.glFlush();
 
-        // Step 2: Evaluate Hardware NGX DLSS on RTX Tensor Cores (or OpenGL Temporal Fallback)
+        // Step 2: Evaluate Hardware NGX DLSS on RTX Tensor Cores (or OpenGL 5-Tap Catmull-Rom EASU Fallback)
         boolean evaluatedNgx = false;
         if (sessionHardwareNgx) {
             long evalUs = BstDlssNative.nativeEvaluateDlss(
@@ -333,17 +402,19 @@ public final class BstDlssPipeline {
             }
         }
 
+        boolean farHorizonCrisp = cfg.isDistantHorizonCrisp();
         if (!evaluatedNgx && fallbackOutFbo != 0) {
             long t0 = System.nanoTime();
             GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, fallbackOutFbo);
             if (GL30.glCheckFramebufferStatus(GL30.GL_FRAMEBUFFER) == GL30.GL_FRAMEBUFFER_COMPLETE) {
                 GL11.glViewport(0, 0, currentOutW, currentOutH);
                 GlShaderManager.runFallbackUpscalePass(
-                    glColorTex, glHistoryTex, glMvTex,
+                    glColorTex, glHistoryTex, glMvTex, glDepthTex,
                     1.0f, 1.0f,
                     currentRenderW, currentRenderH,
                     currentOutW, currentOutH,
                     cfg.getSharpness(),
+                    farHorizonCrisp,
                     resetHistoryNextFrame
                 );
             }
@@ -351,28 +422,29 @@ public final class BstDlssPipeline {
             smoothedDlssEvalMs = smoothedDlssEvalMs * 0.85f + evalMs * 0.15f;
         }
 
-        // Step 3: Composite the full-resolution upscaled image (outW x outH) + RCAS sharpening + Pixel-Art Crisp Filter back to mainRenderTarget
+        // Step 3: Composite with Depth-Aware Crystal Horizon RCAS Sharpening & fixed Optical Flow FG
         GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, mainFboId);
         McRuntimeBridge.setGlViewport(0, 0, currentOutW, currentOutH);
-        float fgBlend = (cfg.isFrameGenerationEnabled() && !resetHistoryNextFrame) ? 0.22f : 0.0f;
+        float fgBlend = (cfg.isFrameGenerationEnabled() && !resetHistoryNextFrame) ? 0.18f : 0.0f;
         GlShaderManager.runCompositeRcasPass(
             glOutTex,
             glHistoryTex,
             glMvTex,
+            glDepthTex,
+            currentRenderW, currentRenderH,
             currentOutW, currentOutH,
             cfg.getSharpness(),
             cfg.isPixelArtCrispFilter(),
+            farHorizonCrisp,
             fgBlend
         );
 
-        // Restore mainColorTex filter to GL_NEAREST for Minecraft's own blit
+        // Restore mainColorTex filter cleanly
         GL13.glActiveTexture(GL13.GL_TEXTURE0);
         GL11.glBindTexture(GL11.GL_TEXTURE_2D, mainColorTex);
         GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_NEAREST);
         GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_NEAREST);
 
-        // Only copy history texture when OpenGL fallback or FrameGen is active
-        // (Hardware NGX DLSS maintains its own internal temporal history on Tensor Cores!)
         if (!evaluatedNgx || cfg.isFrameGenerationEnabled()) {
             GL11.glBindTexture(GL11.GL_TEXTURE_2D, glHistoryTex);
             GL11.glCopyTexSubImage2D(GL11.GL_TEXTURE_2D, 0, 0, 0, 0, 0, currentOutW, currentOutH);
@@ -380,15 +452,28 @@ public final class BstDlssPipeline {
 
         resetHistoryNextFrame = false;
 
-        // Restore exact OpenGL state for Minecraft's Hand & 2D HUD / GUI pass
+        // Restore exact OpenGL state (samplers, textures, FBOs, viewport, masks)
+        GL13.glActiveTexture(GL13.GL_TEXTURE3);
+        GL33.glBindSampler(3, prevSampler3);
+        GL11.glBindTexture(GL11.GL_TEXTURE_2D, prevTex3);
+
         GL13.glActiveTexture(GL13.GL_TEXTURE2);
+        GL33.glBindSampler(2, prevSampler2);
         GL11.glBindTexture(GL11.GL_TEXTURE_2D, prevTex2);
+
         GL13.glActiveTexture(GL13.GL_TEXTURE1);
+        GL33.glBindSampler(1, prevSampler1);
         GL11.glBindTexture(GL11.GL_TEXTURE_2D, prevTex1);
+
         GL13.glActiveTexture(GL13.GL_TEXTURE0);
-        GL11.glBindTexture(GL11.GL_TEXTURE_2D, prevTex0);
         GL33.glBindSampler(0, prevSampler0);
+        GL11.glBindTexture(GL11.GL_TEXTURE_2D, prevTex0);
+
         GL13.glActiveTexture(prevActiveTex);
+
+        GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, prevDrawFbo);
+        GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, prevReadFbo);
+        GL11.glViewport(vpX, vpY, vpW, vpH);
 
         GL30.glBindVertexArray(prevVao);
         GL20.glUseProgram(prevProgram);

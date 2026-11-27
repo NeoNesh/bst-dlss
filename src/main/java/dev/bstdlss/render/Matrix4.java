@@ -3,8 +3,9 @@ package dev.bstdlss.render;
 import java.nio.FloatBuffer;
 
 /**
- * High-performance 4x4 matrix implementation for 3D camera reprojection and motion vector generation.
- * Uses standard column-major order (OpenGL compatible).
+ * High-performance 4x4 matrix implementation for exact 3D camera reprojection and motion vector generation.
+ * Uses standard OpenGL column-major storage and Minecraft's right-handed camera basis:
+ * +X_view = Camera Right, +Y_view = Camera Up, -Z_view = Camera Forward.
  */
 public final class Matrix4 {
     // Column-major:
@@ -71,39 +72,46 @@ public final class Matrix4 {
     }
 
     /**
-     * Constructs the 3x3 rotation matrix for Minecraft camera (yaw around Y, pitch around X)
-     * and returns the 4x4 View matrix (world -> view space).
+     * Constructs the orthonormal world-to-view rotation matrix matching Minecraft's exact Camera orientation:
+     * - yaw = 0 deg looks South (+Z), yaw = 90 deg looks West (-X)
+     * - pitch = +90 deg looks straight down (-Y)
+     * Basis:
+     *   Right   = (-cos(yaw),             0,       -sin(yaw))
+     *   Up      = (-sin(yaw)*sin(pitch),  cos(pitch), cos(yaw)*sin(pitch))
+     *   Forward = (-sin(yaw)*cos(pitch), -sin(pitch), cos(yaw)*cos(pitch))
      */
     public static Matrix4 cameraViewRotation(float yawDeg, float pitchDeg) {
         Matrix4 mat = new Matrix4();
-        double yawRad = Math.toRadians(yawDeg);
-        double pitchRad = Math.toRadians(-pitchDeg);
+        double y = Math.toRadians(yawDeg);
+        double p = Math.toRadians(pitchDeg);
 
-        float cy = (float) Math.cos(yawRad);
-        float sy = (float) Math.sin(yawRad);
-        float cx = (float) Math.cos(pitchRad);
-        float sx = (float) Math.sin(pitchRad);
+        float cy = (float) Math.cos(y);
+        float sy = (float) Math.sin(y);
+        float cp = (float) Math.cos(p);
+        float sp = (float) Math.sin(p);
 
-        // R = Rx(-pitch) * Ry(yaw)
-        // Stored in column-major order:
-        mat.m[0] = cy;
-        mat.m[1] = -sx * sy;
-        mat.m[2] = -cx * sy;
-        mat.m[3] = 0.0f;
-
+        // Row 0 = Right = (-cy, 0, -sy)
+        mat.m[0] = -cy;
         mat.m[4] = 0.0f;
-        mat.m[5] = cx;
-        mat.m[6] = -sx;
-        mat.m[7] = 0.0f;
-
         mat.m[8] = -sy;
-        mat.m[9] = -sx * cy;
-        mat.m[10] = -cx * cy;
-        mat.m[11] = 0.0f;
-
         mat.m[12] = 0.0f;
+
+        // Row 1 = Up = (-sy*sp, cp, cy*sp)
+        mat.m[1] = -sy * sp;
+        mat.m[5] = cp;
+        mat.m[9] = cy * sp;
         mat.m[13] = 0.0f;
+
+        // Row 2 = -Forward = (sy*cp, sp, -cy*cp)
+        mat.m[2] = sy * cp;
+        mat.m[6] = sp;
+        mat.m[10] = -cy * cp;
         mat.m[14] = 0.0f;
+
+        // Row 3
+        mat.m[3] = 0.0f;
+        mat.m[7] = 0.0f;
+        mat.m[11] = 0.0f;
         mat.m[15] = 1.0f;
 
         return mat;
@@ -112,6 +120,7 @@ public final class Matrix4 {
     /**
      * Computes the full Clip-to-Previous-Clip reprojection matrix:
      * M = P * M_relView * P^-1
+     * Where M_relView = [ R_prev * R_curr^T | R_prev * (currPos - prevPos) ]
      */
     public static Matrix4 computeClipToPrevClip(
         float fovYDeg, float aspect, float zNear, float zFar,
@@ -124,7 +133,7 @@ public final class Matrix4 {
         Matrix4 rCurr = cameraViewRotation(currYaw, currPitch);
         Matrix4 rPrev = cameraViewRotation(prevYaw, prevPitch);
 
-        // rRel = rPrev * rCurr^T
+        // rCurr^T (inverse of orthonormal rotation)
         Matrix4 rCurrT = new Matrix4();
         for (int r = 0; r < 3; r++) {
             for (int c = 0; c < 3; c++) {
@@ -135,14 +144,13 @@ public final class Matrix4 {
 
         Matrix4 rRel = multiply(rPrev, rCurrT);
 
-        // Delta camera position: deltaC = currPos - prevPos
+        // Relative displacement in previous view space: tRel = R_prev * (currPos - prevPos)
         float dx = currX - prevX;
         float dy = currY - prevY;
         float dz = currZ - prevZ;
 
-        // tRel = rPrev * deltaC
-        float tx = rPrev.m[0] * dx + rPrev.m[4] * dy + rPrev.m[8] * dz;
-        float ty = rPrev.m[1] * dx + rPrev.m[5] * dy + rPrev.m[9] * dz;
+        float tx = rPrev.m[0] * dx + rPrev.m[4] * dy + rPrev.m[8]  * dz;
+        float ty = rPrev.m[1] * dx + rPrev.m[5] * dy + rPrev.m[9]  * dz;
         float tz = rPrev.m[2] * dx + rPrev.m[6] * dy + rPrev.m[10] * dz;
 
         Matrix4 mRelView = new Matrix4();

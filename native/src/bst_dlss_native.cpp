@@ -341,17 +341,20 @@ static bool StageDriverDlssBinary(const wchar_t* targetCacheDir) {
 // Helper: Release current DLSS session & WGL interop objects
 // ----------------------------------------------------------------------------
 static void ReleaseSessionObjects() {
-    glFlush();
-    if (g_hInteropDevice && g_objectsLockedInGL && g_wglDXUnlockObjectsNV) {
+    bool hasGlCtx = (wglGetCurrentContext() != nullptr);
+    if (hasGlCtx) {
+        glFlush();
+    }
+    if (g_hInteropDevice && g_objectsLockedInGL && g_wglDXUnlockObjectsNV && hasGlCtx) {
         g_wglDXUnlockObjectsNV(g_hInteropDevice, 4, g_hInteropObjs);
         g_objectsLockedInGL = false;
     }
     for (int i = 0; i < 4; i++) {
-        if (g_hInteropDevice && g_hInteropObjs[i] && g_wglDXUnregisterObjectNV) {
+        if (g_hInteropDevice && g_hInteropObjs[i] && g_wglDXUnregisterObjectNV && hasGlCtx) {
             g_wglDXUnregisterObjectNV(g_hInteropDevice, g_hInteropObjs[i]);
             g_hInteropObjs[i] = nullptr;
         }
-        if (g_glTextures[i] != 0) {
+        if (g_glTextures[i] != 0 && hasGlCtx) {
             glDeleteTextures(1, &g_glTextures[i]);
             g_glTextures[i] = 0;
         }
@@ -510,7 +513,7 @@ JNIEXPORT jint JNICALL Java_dev_bstdlss_nativebridge_BstDlssNative_nativeInit(JN
             NVSDK_NGX_Result initRes = g_pfnInitProjectId(
                 "a0f57b54-1daf-4934-90ae-c4035c19df04",
                 NVSDK_NGX_ENGINE_TYPE_CUSTOM,
-                "1.0.0",
+                "1.2.0",
                 g_cacheDir,
                 g_d3dDevice,
                 NVSDK_NGX_Version_API,

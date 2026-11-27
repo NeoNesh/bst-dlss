@@ -12,7 +12,7 @@ import java.util.regex.Pattern;
 
 /**
  * Standalone configuration manager for BST DLSS (zero external dependencies).
- * Includes Fast Boot (Turbo Startup Acceleration) + DLSS 4 + CPU/GPU Turbo FPS Boost features.
+ * Includes Fast Boot, Crystal Horizon distant clarity, Update Checker, and Compatibility settings.
  * Supports both bstdlss.properties and bst-dlss.json configuration formats.
  */
 public final class BstDlssConfig {
@@ -21,15 +21,19 @@ public final class BstDlssConfig {
     private boolean fastBoot = true;
     private DlssQualityMode qualityMode = DlssQualityMode.QUALITY;
     private DlssPreset dlssPreset = DlssPreset.PRESET_E;
-    private float sharpness = 0.20f;
+    private float sharpness = 0.25f;
     private boolean frameGenerationEnabled = false;
     private boolean turboFpsUncap = true;
     private boolean smartEntityBoost = true;
     private boolean chunkSimulationBoost = true;
     private boolean reflexLowLatency = true;
     private boolean pixelArtCrispFilter = true;
+    private boolean distantHorizonCrisp = true;
     private boolean showTelemetryOverlay = false;
     private boolean preferHardwareNgx = true;
+    private boolean checkUpdates = true;
+    private boolean showConflictWarning = true;
+    private String acceptedConflictSignature = "";
 
     private File configFile;
     private File jsonConfigFile;
@@ -75,27 +79,21 @@ public final class BstDlssConfig {
         try (FileInputStream fis = new FileInputStream(file)) {
             props.load(fis);
             this.fastBoot = Boolean.parseBoolean(props.getProperty("fastBoot", "true"));
-            String modeStr = props.getProperty("qualityMode", DlssQualityMode.QUALITY.name());
-            try {
-                this.qualityMode = DlssQualityMode.valueOf(modeStr);
-            } catch (IllegalArgumentException ignored) {
-                this.qualityMode = DlssQualityMode.QUALITY;
-            }
-            String presetStr = props.getProperty("dlssPreset", DlssPreset.PRESET_E.name());
-            try {
-                this.dlssPreset = DlssPreset.valueOf(presetStr);
-            } catch (IllegalArgumentException ignored) {
-                this.dlssPreset = DlssPreset.PRESET_E;
-            }
-            this.sharpness = clamp(parseFloat(props.getProperty("sharpness"), 0.20f), 0.0f, 1.0f);
+            this.qualityMode = parseEnum(DlssQualityMode.class, props.getProperty("qualityMode"), DlssQualityMode.QUALITY);
+            this.dlssPreset = parseEnum(DlssPreset.class, props.getProperty("dlssPreset"), DlssPreset.PRESET_E);
+            this.sharpness = clamp(parseFloat(props.getProperty("sharpness"), 0.25f), 0.0f, 1.0f);
             this.frameGenerationEnabled = Boolean.parseBoolean(props.getProperty("frameGenerationEnabled", "false"));
             this.turboFpsUncap = Boolean.parseBoolean(props.getProperty("turboFpsUncap", "true"));
             this.smartEntityBoost = Boolean.parseBoolean(props.getProperty("smartEntityBoost", "true"));
             this.chunkSimulationBoost = Boolean.parseBoolean(props.getProperty("chunkSimulationBoost", "true"));
             this.reflexLowLatency = Boolean.parseBoolean(props.getProperty("reflexLowLatency", "true"));
             this.pixelArtCrispFilter = Boolean.parseBoolean(props.getProperty("pixelArtCrispFilter", "true"));
+            this.distantHorizonCrisp = Boolean.parseBoolean(props.getProperty("distantHorizonCrisp", "true"));
             this.showTelemetryOverlay = Boolean.parseBoolean(props.getProperty("showTelemetryOverlay", "false"));
             this.preferHardwareNgx = Boolean.parseBoolean(props.getProperty("preferHardwareNgx", "true"));
+            this.checkUpdates = Boolean.parseBoolean(props.getProperty("checkUpdates", "true"));
+            this.showConflictWarning = Boolean.parseBoolean(props.getProperty("showConflictWarning", "true"));
+            this.acceptedConflictSignature = props.getProperty("acceptedConflictSignature", "");
             return true;
         } catch (IOException ignored) {
             return false;
@@ -106,27 +104,21 @@ public final class BstDlssConfig {
         try {
             String json = new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8);
             this.fastBoot = parseJsonBoolean(json, "fastBoot", true);
-            String modeStr = parseJsonString(json, "qualityMode", DlssQualityMode.QUALITY.name());
-            try {
-                this.qualityMode = DlssQualityMode.valueOf(modeStr);
-            } catch (IllegalArgumentException ignored) {
-                this.qualityMode = DlssQualityMode.QUALITY;
-            }
-            String presetStr = parseJsonString(json, "dlssPreset", DlssPreset.PRESET_E.name());
-            try {
-                this.dlssPreset = DlssPreset.valueOf(presetStr);
-            } catch (IllegalArgumentException ignored) {
-                this.dlssPreset = DlssPreset.PRESET_E;
-            }
-            this.sharpness = clamp(parseJsonFloat(json, "sharpness", 0.20f), 0.0f, 1.0f);
+            this.qualityMode = parseEnum(DlssQualityMode.class, parseJsonString(json, "qualityMode", DlssQualityMode.QUALITY.name()), DlssQualityMode.QUALITY);
+            this.dlssPreset = parseEnum(DlssPreset.class, parseJsonString(json, "dlssPreset", DlssPreset.PRESET_E.name()), DlssPreset.PRESET_E);
+            this.sharpness = clamp(parseJsonFloat(json, "sharpness", 0.25f), 0.0f, 1.0f);
             this.frameGenerationEnabled = parseJsonBoolean(json, "frameGenerationEnabled", false);
             this.turboFpsUncap = parseJsonBoolean(json, "turboFpsUncap", true);
             this.smartEntityBoost = parseJsonBoolean(json, "smartEntityBoost", true);
             this.chunkSimulationBoost = parseJsonBoolean(json, "chunkSimulationBoost", true);
             this.reflexLowLatency = parseJsonBoolean(json, "reflexLowLatency", true);
             this.pixelArtCrispFilter = parseJsonBoolean(json, "pixelArtCrispFilter", true);
+            this.distantHorizonCrisp = parseJsonBoolean(json, "distantHorizonCrisp", true);
             this.showTelemetryOverlay = parseJsonBoolean(json, "showTelemetryOverlay", false);
             this.preferHardwareNgx = parseJsonBoolean(json, "preferHardwareNgx", true);
+            this.checkUpdates = parseJsonBoolean(json, "checkUpdates", true);
+            this.showConflictWarning = parseJsonBoolean(json, "showConflictWarning", true);
+            this.acceptedConflictSignature = parseJsonString(json, "acceptedConflictSignature", "");
             return true;
         } catch (Throwable ignored) {
             return false;
@@ -147,7 +139,6 @@ public final class BstDlssConfig {
             this.jsonConfigFile.getParentFile().mkdirs();
         }
 
-        // 1. Save Properties
         Properties props = new Properties();
         props.setProperty("fastBoot", Boolean.toString(this.fastBoot));
         props.setProperty("qualityMode", this.qualityMode.name());
@@ -159,15 +150,19 @@ public final class BstDlssConfig {
         props.setProperty("chunkSimulationBoost", Boolean.toString(this.chunkSimulationBoost));
         props.setProperty("reflexLowLatency", Boolean.toString(this.reflexLowLatency));
         props.setProperty("pixelArtCrispFilter", Boolean.toString(this.pixelArtCrispFilter));
+        props.setProperty("distantHorizonCrisp", Boolean.toString(this.distantHorizonCrisp));
         props.setProperty("showTelemetryOverlay", Boolean.toString(this.showTelemetryOverlay));
         props.setProperty("preferHardwareNgx", Boolean.toString(this.preferHardwareNgx));
+        props.setProperty("checkUpdates", Boolean.toString(this.checkUpdates));
+        props.setProperty("showConflictWarning", Boolean.toString(this.showConflictWarning));
+        props.setProperty("acceptedConflictSignature", this.acceptedConflictSignature != null ? this.acceptedConflictSignature : "");
         try (FileOutputStream fos = new FileOutputStream(this.configFile)) {
             props.store(fos, "BST DLSS - RTX 20xx-50xx Hardware Upscaler & FPS Boost Configuration");
         } catch (IOException ignored) {
         }
 
-        // 2. Save JSON
         try {
+            String safeSig = (this.acceptedConflictSignature != null ? this.acceptedConflictSignature : "").replace("\"", "");
             String jsonContent = String.format(java.util.Locale.ROOT,
                 "{\n" +
                 "  \"fastBoot\": %b,\n" +
@@ -180,8 +175,12 @@ public final class BstDlssConfig {
                 "  \"chunkSimulationBoost\": %b,\n" +
                 "  \"reflexLowLatency\": %b,\n" +
                 "  \"pixelArtCrispFilter\": %b,\n" +
+                "  \"distantHorizonCrisp\": %b,\n" +
                 "  \"showTelemetryOverlay\": %b,\n" +
-                "  \"preferHardwareNgx\": %b\n" +
+                "  \"preferHardwareNgx\": %b,\n" +
+                "  \"checkUpdates\": %b,\n" +
+                "  \"showConflictWarning\": %b,\n" +
+                "  \"acceptedConflictSignature\": \"%s\"\n" +
                 "}\n",
                 this.fastBoot,
                 this.qualityMode.name(),
@@ -193,8 +192,12 @@ public final class BstDlssConfig {
                 this.chunkSimulationBoost,
                 this.reflexLowLatency,
                 this.pixelArtCrispFilter,
+                this.distantHorizonCrisp,
                 this.showTelemetryOverlay,
-                this.preferHardwareNgx
+                this.preferHardwareNgx,
+                this.checkUpdates,
+                this.showConflictWarning,
+                safeSig
             );
             Files.write(this.jsonConfigFile.toPath(), jsonContent.getBytes(StandardCharsets.UTF_8));
         } catch (Throwable ignored) {
@@ -231,11 +234,32 @@ public final class BstDlssConfig {
     public boolean isPixelArtCrispFilter() { return pixelArtCrispFilter; }
     public void setPixelArtCrispFilter(boolean pixelArtCrispFilter) { this.pixelArtCrispFilter = pixelArtCrispFilter; save(); }
 
+    public boolean isDistantHorizonCrisp() { return distantHorizonCrisp; }
+    public void setDistantHorizonCrisp(boolean distantHorizonCrisp) { this.distantHorizonCrisp = distantHorizonCrisp; save(); }
+
     public boolean isShowTelemetryOverlay() { return showTelemetryOverlay; }
     public void setShowTelemetryOverlay(boolean showTelemetryOverlay) { this.showTelemetryOverlay = showTelemetryOverlay; save(); }
 
     public boolean isPreferHardwareNgx() { return preferHardwareNgx; }
     public void setPreferHardwareNgx(boolean preferHardwareNgx) { this.preferHardwareNgx = preferHardwareNgx; save(); }
+
+    public boolean isCheckUpdates() { return checkUpdates; }
+    public void setCheckUpdates(boolean checkUpdates) { this.checkUpdates = checkUpdates; save(); }
+
+    public boolean isShowConflictWarning() { return showConflictWarning; }
+    public void setShowConflictWarning(boolean showConflictWarning) { this.showConflictWarning = showConflictWarning; save(); }
+
+    public String getAcceptedConflictSignature() { return acceptedConflictSignature; }
+    public void setAcceptedConflictSignature(String sig) { this.acceptedConflictSignature = (sig != null ? sig : ""); save(); }
+
+    private static <E extends Enum<E>> E parseEnum(Class<E> cls, String raw, E def) {
+        if (raw == null || raw.isEmpty()) return def;
+        try {
+            return Enum.valueOf(cls, raw.trim());
+        } catch (IllegalArgumentException e) {
+            return def;
+        }
+    }
 
     private static boolean parseJsonBoolean(String json, String key, boolean def) {
         Pattern p = Pattern.compile("\"" + Pattern.quote(key) + "\"\\s*:\\s*\"?(true|false)\"?", Pattern.CASE_INSENSITIVE);

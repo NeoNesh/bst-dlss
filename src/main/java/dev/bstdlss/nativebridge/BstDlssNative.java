@@ -7,10 +7,11 @@ import java.util.Locale;
 
 /**
  * JNI Bridge to bst_dlss_native.dll (Direct3D 11 + WGL_NV_DX_interop2 + NVIDIA NGX Runtime).
- * Automatically extracts the native library from the mod JAR and initializes the user's
- * system NVIDIA NGX driver runtime (_nvngx.dll & OTA DLSS models) for RTX 20xx - 50xx GPUs.
+ * Uses versioned native extraction so upgrades always deploy the latest binary safely.
  */
 public final class BstDlssNative {
+    private static final String NATIVE_FILE_NAME = "bst_dlss_native_1_2_0.dll";
+
     private static boolean libraryLoaded = false;
     private static boolean initialized = false;
     private static boolean hardwareNgxActive = false;
@@ -39,7 +40,7 @@ public final class BstDlssNative {
             nativesDir.mkdirs();
             ngxCacheDir.mkdirs();
 
-            File extractedDll = new File(nativesDir, "bst_dlss_native.dll");
+            File extractedDll = new File(nativesDir, NATIVE_FILE_NAME);
             try (InputStream is = BstDlssNative.class.getResourceAsStream("/natives/win64/bst_dlss_native.dll")) {
                 if (is == null && !extractedDll.exists()) {
                     fallbackReason = "Embedded /natives/win64/bst_dlss_native.dll not found in JAR";

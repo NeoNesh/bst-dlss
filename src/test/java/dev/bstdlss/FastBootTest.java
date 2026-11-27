@@ -269,6 +269,6 @@ public class FastBootTest {
 
     @Test
     public void testVersionBump() {
-        assertEquals("1.1.0", BstDlssMod.VERSION, "Mod version should be 1.1.0");
+        assertEquals("1.2.0", BstDlssMod.VERSION, "Mod version should be 1.2.0");
     }
 }

@@ -1,11 +1,18 @@
 package dev.bstdlss.bridge;
 
+import dev.bstdlss.compat.ModCompatibilityManager;
+import dev.bstdlss.config.BstDlssConfig;
 import org.lwjgl.glfw.GLFW;
+import org.lwjgl.opengl.EXTTextureFilterAnisotropic;
+import org.lwjgl.opengl.GL;
 import org.lwjgl.opengl.GL11;
+import org.lwjgl.opengl.GL14;
+import org.lwjgl.opengl.GL30;
 
 import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileReader;
+import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
@@ -13,11 +20,13 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.function.Consumer;
 
 /**
- * Universal Multi-Version Runtime Bridge for Minecraft Forge 1.18.2 through 26.3.
- * Supports both SRG obfuscation (1.18.2 - 1.20.4) and Mojang Official Mappings (1.20.5 - 26.3).
+ * Universal Multi-Version Runtime Bridge for Minecraft Forge 1.18.2 through 26.3+.
+ * Supports SRG obfuscation (1.18.2 - 1.20.4) and Mojang Official Mappings (1.20.5 - 26.3+),
+ * safe Dedicated Server dist guards, strict FBO ownership verification, and Anisotropic + Negative LOD Bias tuning.
  */
 public final class McRuntimeBridge {
     private static boolean resolved = false;
@@ -36,16 +45,19 @@ public final class McRuntimeBridge {
     private static Method getOverlayMethod;
     private static Field gameRendererField;
     private static Field optionsField;
+    private static Field playerField;
 
     // Auxiliary RenderTarget fields inside LevelRenderer (entityTarget, translucentTarget, etc.)
     private static final List<Field> levelRendererTargetFields = new ArrayList<>();
 
-    // TextureManager fields for Negative Mipmap LOD Bias & Crisp Vanilla Textures
+    // TextureManager fields for Negative Mipmap LOD Bias & Anisotropic Filtering
     private static Field textureManagerField;
+    private static Method getTextureManagerMethod;
     private static Field tmByPathField;
     private static Field abstractTextureIdField;
+    private static Method abstractTextureGetIdMethod;
 
-    // Window fields (framebufferWidth / framebufferHeight read by Window.getWidth() / getHeight())
+    // Window fields
     private static Field winFbWidthField;
     private static Field winFbHeightField;
     private static Field winFramerateLimitField;
@@ -75,7 +87,7 @@ public final class McRuntimeBridge {
     private static Field vec3YField;
     private static Field vec3ZField;
 
-    // Options fields for Turbo FPS Boost (verified against 1.18.2 - 1.20.4 SRG & Mojang mappings)
+    // Options fields
     private static Field optFovField;
     private static Field optRenderDistanceField;
     private static Field optSimulationDistanceField;
@@ -98,6 +110,22 @@ public final class McRuntimeBridge {
     private McRuntimeBridge() {
     }
 
+    /**
+     * Checks whether the mod is executing on a Minecraft client rather than a Dedicated Server.
+     */
+    public static boolean isClientDistribution() {
+        try {
+            Class<?> envClass = Class.forName("net.minecraftforge.fml.loading.FMLEnvironment");
+            Field distField = envClass.getField("dist");
+            Object distObj = distField.get(null);
+            if (distObj != null) {
+                return "CLIENT".equalsIgnoreCase(distObj.toString());
+            }
+        } catch (Throwable ignored) {
+        }
+        return true;
+    }
+
     public static synchronized void resolveMinecraftInternals() {
         if (resolved) return;
         resolved = true;
@@ -112,6 +140,7 @@ public final class McRuntimeBridge {
             levelField = findField(minecraftClass, new String[]{"level", "f_91073_"});
             levelRendererField = findField(minecraftClass, new String[]{"levelRenderer", "f_91060_"});
             screenField = findField(minecraftClass, new String[]{"screen", "f_91080_"});
+            playerField = findField(minecraftClass, new String[]{"player", "f_91074_"});
             overlayField = findField(minecraftClass, new String[]{"overlay", "f_91079_", "field_203001_aq", "field_203001_a"});
             getOverlayMethod = findMethod(minecraftClass, new String[]{"getOverlay", "m_91288_", "func_213239_aq"});
             if (overlayField == null) {
@@ -128,14 +157,26 @@ public final class McRuntimeBridge {
             }
             gameRendererField = findField(minecraftClass, new String[]{"gameRenderer", "f_91063_"});
             optionsField = findField(minecraftClass, new String[]{"options", "f_91066_"});
+            textureManagerField = findField(minecraftClass, new String[]{"textureManager", "f_91056_", "f_91038_"});
+            getTextureManagerMethod = findMethod(minecraftClass, new String[]{"getTextureManager", "m_91097_"});
             mcLanguageManagerField = findField(minecraftClass, new String[]{"languageManager", "f_91039_", "f_91040_"});
             mcGetLanguageManagerMethod = findMethod(minecraftClass, new String[]{"getLanguageManager", "m_91102_", "m_91350_"});
 
             try {
                 Class<?> tmClass = Class.forName("net.minecraft.client.renderer.texture.TextureManager");
                 tmByPathField = findField(tmClass, new String[]{"byPath", "f_118468_"});
+                if (tmByPathField == null) {
+                    for (Field f : tmClass.getDeclaredFields()) {
+                        if (Map.class.isAssignableFrom(f.getType()) && !Modifier.isStatic(f.getModifiers())) {
+                            f.setAccessible(true);
+                            tmByPathField = f;
+                            break;
+                        }
+                    }
+                }
                 Class<?> atClass = Class.forName("net.minecraft.client.renderer.texture.AbstractTexture");
-                abstractTextureIdField = findField(atClass, new String[]{"id", "f_117950_"});
+                abstractTextureIdField = findField(atClass, new String[]{"id", "f_117950_", "f_117946_"});
+                abstractTextureGetIdMethod = findMethod(atClass, new String[]{"getId", "m_117963_"});
             } catch (Throwable ignored) {
             }
 
@@ -170,7 +211,7 @@ public final class McRuntimeBridge {
             rtGetDepthTexMethod = findMethod(renderTargetClass, new String[]{"getDepthTextureId", "m_83980_"});
             rtDepthTexField = findField(renderTargetClass, new String[]{"depthBufferId", "f_83924_", "f_83907_"});
 
-            // Discover all auxiliary RenderTarget fields in LevelRenderer (entityTarget, translucentTarget, etc.)
+            // Discover all auxiliary RenderTarget fields in LevelRenderer
             try {
                 Class<?> levelRendererClass = Class.forName("net.minecraft.client.renderer.LevelRenderer");
                 for (Field f : levelRendererClass.getDeclaredFields()) {
@@ -271,6 +312,21 @@ public final class McRuntimeBridge {
         }
     }
 
+    /**
+     * Returns unique identity hash of the active ClientLevel, detecting cross-dimension teleports
+     * (Overworld <-> Nether <-> End <-> modded dimensions) even when mc.level never drops to null.
+     */
+    public static int getLevelIdentityHash() {
+        Object mc = getMinecraft();
+        if (mc == null || levelField == null) return 0;
+        try {
+            Object lvl = levelField.get(mc);
+            return lvl != null ? System.identityHashCode(lvl) : 0;
+        } catch (Throwable t) {
+            return 0;
+        }
+    }
+
     public static Object getCurrentScreen() {
         Object mc = getMinecraft();
         if (mc == null || screenField == null) return null;
@@ -308,22 +364,34 @@ public final class McRuntimeBridge {
     }
 
     public static boolean isGameReady() {
-        // If the loading overlay (Mojang splash screen) is still active, the game is NOT ready!
         if (isLoadingOverlayActive()) {
             return false;
         }
         return isInWorld() || isTitleScreen() || isScreenOpen();
     }
 
+    public static int getRenderDistanceChunks() {
+        try {
+            Object mc = getMinecraft();
+            if (mc == null || optionsField == null) return 12;
+            Object opts = optionsField.get(mc);
+            if (opts == null) return 12;
+            Number rd = getOptionNumber(opts, optRenderDistanceField);
+            if (rd != null) {
+                return Math.max(2, Math.min(64, rd.intValue()));
+            }
+        } catch (Throwable ignored) {
+        }
+        return 12;
+    }
+
     /**
      * Dynamically determines the active Minecraft language (e.g. "ru_ru", "en_us").
-     * Checks Minecraft Options -> LanguageManager -> options.txt -> JVM Locale -> fallback "en_us".
      */
     public static String getCurrentLanguage() {
         resolveMinecraftInternals();
         Object mc = getMinecraft();
         if (mc != null) {
-            // 1. Try Options.language
             if (optionsField != null) {
                 try {
                     Object opts = optionsField.get(mc);
@@ -346,7 +414,6 @@ public final class McRuntimeBridge {
                                 }
                             }
                         }
-                        // Dynamic scan across options fields for language code (e.g. "ru_ru", "en_us")
                         for (Field f : opts.getClass().getDeclaredFields()) {
                             if (f.getType() == String.class) {
                                 f.setAccessible(true);
@@ -364,7 +431,6 @@ public final class McRuntimeBridge {
                 }
             }
 
-            // 2. Try LanguageManager.getSelected()
             try {
                 Object lm = null;
                 if (mcGetLanguageManagerMethod != null) {
@@ -389,7 +455,6 @@ public final class McRuntimeBridge {
                             }
                         }
                     }
-                    // Field fallback on LanguageManager (f_118967_ in 1.18 - 1.20.4)
                     for (Field f : lm.getClass().getDeclaredFields()) {
                         if (f.getType() == String.class) {
                             f.setAccessible(true);
@@ -407,7 +472,6 @@ public final class McRuntimeBridge {
             }
         }
 
-        // 3. Try reading options.txt in game directory
         try {
             File gameDir = getGameDirectory();
             if (gameDir != null) {
@@ -430,7 +494,6 @@ public final class McRuntimeBridge {
         } catch (Throwable ignored) {
         }
 
-        // 4. Fallback to JVM Locale
         try {
             String sys = Locale.getDefault().getLanguage();
             if (sys != null && sys.equalsIgnoreCase("ru")) {
@@ -481,18 +544,18 @@ public final class McRuntimeBridge {
     }
 
     /**
-     * Synchronizes:
-     * 1. Main RenderTarget.viewWidth / viewHeight (f_83917_ / f_83918_)
-     * 2. All LevelRenderer auxiliary RenderTargets (entityTarget, translucentTarget, etc.)
-     *    so entityTarget.clear() NEVER resets the viewport to 100% before rendering entities!
-     * 3. Window.framebufferWidth / framebufferHeight (f_85361_ / f_85362_)
-     * 4. GlStateManager._viewport(0, 0, viewW, viewH)
+     * Checks whether OpenGL's active DRAW framebuffer is currently Minecraft's Main RenderTarget
+     * (or a known LevelRenderer world target). Prevents corrupting third-party content mod offscreen FBOs
+     * such as minimaps, portals, entity portraits, or Create/Flywheel buffers.
      */
-    public static void setWorldRenderResolution(Object rt, int viewW, int viewH) {
+    public static boolean isMainOrWorldFramebufferBound(Object mainRt) {
+        if (mainRt == null) return false;
         try {
-            if (rt != null) {
-                if (rtViewWidthField != null) rtViewWidthField.setInt(rt, viewW);
-                if (rtViewHeightField != null) rtViewHeightField.setInt(rt, viewH);
+            if (GLFW.glfwGetCurrentContext() == 0L) return false;
+            int boundFbo = GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING);
+            int mainFbo = getRenderTargetFboId(mainRt);
+            if (boundFbo == mainFbo) {
+                return true;
             }
             Object mc = getMinecraft();
             if (mc != null && levelRendererField != null && !levelRendererTargetFields.isEmpty()) {
@@ -500,16 +563,47 @@ public final class McRuntimeBridge {
                 if (lr != null) {
                     for (int i = 0, n = levelRendererTargetFields.size(); i < n; i++) {
                         Object auxRt = levelRendererTargetFields.get(i).get(lr);
-                        if (auxRt != null) {
-                            if (rtViewWidthField != null) rtViewWidthField.setInt(auxRt, viewW);
-                            if (rtViewHeightField != null) rtViewHeightField.setInt(auxRt, viewH);
+                        if (auxRt != null && getRenderTargetFboId(auxRt) == boundFbo) {
+                            return true;
                         }
                     }
                 }
             }
-            // CRITICAL: Window.framebufferWidth/Height must remain the true physical display size.
-            // Modifying winFbWidthField causes oscillating window dimensions, breaking mouse coordinates and GUI matrices.
-            setGlViewport(0, 0, viewW, viewH);
+        } catch (Throwable ignored) {
+        }
+        return false;
+    }
+
+    /**
+     * Synchronizes RenderTarget viewWidth/viewHeight and sets GL viewport ONLY when a Minecraft
+     * main/world FBO is bound (leaving custom mod offscreen FBOs untouched for full compatibility).
+     */
+    public static void setWorldRenderResolution(Object rt, int viewW, int viewH) {
+        try {
+            if (rt != null) {
+                if (rtViewWidthField != null) rtViewWidthField.setInt(rt, viewW);
+                if (rtViewHeightField != null) rtViewHeightField.setInt(rt, viewH);
+            }
+            // In shaderpack compatibility mode (OptiFine/Oculus/Iris), skip mutating auxiliary shader targets
+            boolean skipAux = ModCompatibilityManager.isShaderModPresent();
+            if (!skipAux) {
+                Object mc = getMinecraft();
+                if (mc != null && levelRendererField != null && !levelRendererTargetFields.isEmpty()) {
+                    Object lr = levelRendererField.get(mc);
+                    if (lr != null) {
+                        for (int i = 0, n = levelRendererTargetFields.size(); i < n; i++) {
+                            Object auxRt = levelRendererTargetFields.get(i).get(lr);
+                            if (auxRt != null) {
+                                if (rtViewWidthField != null) rtViewWidthField.setInt(auxRt, viewW);
+                                if (rtViewHeightField != null) rtViewHeightField.setInt(auxRt, viewH);
+                            }
+                        }
+                    }
+                }
+            }
+            if (isMainOrWorldFramebufferBound(rt)) {
+                setGlViewport(0, 0, viewW, viewH);
+            }
         } catch (Throwable ignored) {
         }
     }
@@ -522,7 +616,12 @@ public final class McRuntimeBridge {
             }
         } catch (Throwable ignored) {
         }
-        GL11.glViewport(x, y, w, h);
+        try {
+            if (GLFW.glfwGetCurrentContext() != 0L) {
+                GL11.glViewport(x, y, w, h);
+            }
+        } catch (Throwable ignored) {
+        }
     }
 
     public static int getRenderTargetFboId(Object rt) {
@@ -563,14 +662,80 @@ public final class McRuntimeBridge {
     }
 
     /**
-     * Applies negative LOD bias to mipmapped block/item texture atlases.
-     * Keeps distant blocks tack-sharp without ruining UI, font, or particle rendering.
-     * Never clamps GL_TEXTURE_MAX_LOD to 1, avoiding incomplete mipmap texture bugs.
+     * Safely applies Negative Mipmap LOD Bias and Anisotropic Filtering ONLY to mipmapped
+     * world/block/entity atlases in TextureManager.
+     * Eliminates distant horizon blurriness and grazing-angle shimmering without ever modifying
+     * GL_TEXTURE_MAX_LOD, fonts, particles, or UI/mod icon textures.
      */
-    public static void applyTextureLodBias(float bias, int maxLod) {
+    public static void applyTextureLodBias(float bias, float maxAnisotropy) {
+        try {
+            if (GLFW.glfwGetCurrentContext() == 0L) return;
+            Object mc = getMinecraft();
+            if (mc == null || tmByPathField == null) return;
+
+            Object tm = null;
+            if (getTextureManagerMethod != null) {
+                tm = getTextureManagerMethod.invoke(mc);
+            } else if (textureManagerField != null) {
+                tm = textureManagerField.get(mc);
+            }
+            if (tm == null) return;
+
+            Object byPathObj = tmByPathField.get(tm);
+            if (!(byPathObj instanceof Map)) return;
+            Map<?, ?> byPath = (Map<?, ?>) byPathObj;
+            if (byPath.isEmpty()) return;
+
+            boolean anisoSupported = false;
+            float clampedAniso = 1.0f;
+            try {
+                anisoSupported = GL.getCapabilities().GL_EXT_texture_filter_anisotropic;
+                if (anisoSupported && maxAnisotropy > 1.0f) {
+                    float hwMax = GL11.glGetFloat(EXTTextureFilterAnisotropic.GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT);
+                    clampedAniso = Math.max(1.0f, Math.min(maxAnisotropy, hwMax));
+                }
+            } catch (Throwable ignored) {
+            }
+
+            float clampedBias = Math.max(-2.0f, Math.min(0.5f, bias));
+            int prevTex = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
+
+            for (Object texObj : byPath.values()) {
+                if (texObj == null) continue;
+                int texId = 0;
+                if (abstractTextureIdField != null) {
+                    texId = abstractTextureIdField.getInt(texObj);
+                } else if (abstractTextureGetIdMethod != null) {
+                    texId = ((Number) abstractTextureGetIdMethod.invoke(texObj)).intValue();
+                }
+                if (texId <= 0) continue;
+
+                GL11.glBindTexture(GL11.GL_TEXTURE_2D, texId);
+                int minFilter = GL11.glGetTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER);
+                boolean isMipmapped =
+                    minFilter == GL11.GL_NEAREST_MIPMAP_NEAREST ||
+                    minFilter == GL11.GL_LINEAR_MIPMAP_NEAREST ||
+                    minFilter == GL11.GL_NEAREST_MIPMAP_LINEAR ||
+                    minFilter == GL11.GL_LINEAR_MIPMAP_LINEAR;
+                if (!isMipmapped) continue;
+
+                GL11.glTexParameterf(GL11.GL_TEXTURE_2D, GL14.GL_TEXTURE_LOD_BIAS, clampedBias);
+                if (anisoSupported) {
+                    GL11.glTexParameterf(
+                        GL11.GL_TEXTURE_2D,
+                        EXTTextureFilterAnisotropic.GL_TEXTURE_MAX_ANISOTROPY_EXT,
+                        clampedAniso
+                    );
+                }
+            }
+
+            GL11.glBindTexture(GL11.GL_TEXTURE_2D, prevTex);
+        } catch (Throwable ignored) {
+        }
     }
 
     public static void applyTextureLodBias(float bias) {
+        applyTextureLodBias(bias, 8.0f);
     }
 
     public static void resetSwapIntervalState() {
@@ -578,7 +743,7 @@ public final class McRuntimeBridge {
         try {
             long ctx = GLFW.glfwGetCurrentContext();
             if (ctx != 0L) {
-                dev.bstdlss.config.BstDlssConfig cfg = dev.bstdlss.config.BstDlssConfig.get();
+                BstDlssConfig cfg = BstDlssConfig.get();
                 if (cfg.isTurboFpsUncap()) {
                     GLFW.glfwSwapInterval(0);
                     swapIntervalZeroApplied = true;
@@ -591,22 +756,27 @@ public final class McRuntimeBridge {
     }
 
     /**
-     * Applies non-conflicting Turbo FPS Boost settings to Minecraft's Options when enabled.
-     * Checks current values first so OptionInstance.set is never spammed and never logs errors.
+     * Applies Turbo FPS Boost settings cleanly, adapting safely when third-party optimization mods
+     * (Sodium, Embeddium, OptiFine) are present so option screens never fight each other.
      */
     public static void applyTurboFpsBoosts(boolean uncapFps, boolean entityBoost, boolean chunkSimBoost) {
         try {
-            if (uncapFps && !swapIntervalZeroApplied) {
-                GLFW.glfwSwapInterval(0);
-                swapIntervalZeroApplied = true;
-            } else if (!uncapFps && swapIntervalZeroApplied) {
-                swapIntervalZeroApplied = false;
+            if (GLFW.glfwGetCurrentContext() != 0L) {
+                if (uncapFps && !swapIntervalZeroApplied) {
+                    GLFW.glfwSwapInterval(0);
+                    swapIntervalZeroApplied = true;
+                } else if (!uncapFps && swapIntervalZeroApplied) {
+                    GLFW.glfwSwapInterval(1);
+                    swapIntervalZeroApplied = false;
+                }
             }
 
             Object mc = getMinecraft();
             if (mc == null || optionsField == null) return;
             Object opts = optionsField.get(mc);
             if (opts == null) return;
+
+            boolean skipConflictingChunkOpts = ModCompatibilityManager.isChunkRenderOptimizerPresent();
 
             if (uncapFps) {
                 setOptionIfDifferent(opts, optFramerateLimitField, 260);
@@ -621,13 +791,11 @@ public final class McRuntimeBridge {
             if (entityBoost) {
                 setOptionIfDifferent(opts, optEntityShadowsField, Boolean.FALSE);
                 Number curScale = getOptionNumber(opts, optEntityDistanceScalingField);
-                if (curScale == null || curScale.doubleValue() > 0.55D) {
-                    setOptionIfDifferent(opts, optEntityDistanceScalingField, 0.5D);
+                if (curScale == null || curScale.doubleValue() > 0.65D) {
+                    setOptionIfDifferent(opts, optEntityDistanceScalingField, 0.65D);
                 }
             }
-            if (chunkSimBoost) {
-                // Optimize biome blend radius to 1 (3x3) to eliminate CPU meshing stutter when loading chunks.
-                // Do not clamp simulationDistance or renderDistance; player chunk settings are fully respected!
+            if (chunkSimBoost && !skipConflictingChunkOpts) {
                 Number curBiome = getOptionNumber(opts, optBiomeBlendRadiusField);
                 if (curBiome == null || curBiome.intValue() > 1) {
                     setOptionIfDifferent(opts, optBiomeBlendRadiusField, 1);
@@ -635,6 +803,81 @@ public final class McRuntimeBridge {
             }
         } catch (Throwable ignored) {
         }
+    }
+
+    /**
+     * Sends a clean local chat message to the player (supporting both 1.18.2 TextComponent and 1.19+ Component.literal)
+     * with optional clickable URL. Safe no-op outside a live Minecraft client.
+     */
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    public static boolean sendLocalChatMessage(String text, String clickUrl) {
+        try {
+            Object mc = getMinecraft();
+            if (mc == null || playerField == null) return false;
+            Object player = playerField.get(mc);
+            if (player == null) return false;
+
+            Object component = null;
+            try {
+                Class<?> compCls = Class.forName("net.minecraft.network.chat.Component");
+                Method literalMethod = compCls.getMethod("literal", String.class);
+                component = literalMethod.invoke(null, text);
+            } catch (Throwable ignored) {
+                try {
+                    Class<?> tcCls = Class.forName("net.minecraft.network.chat.TextComponent");
+                    Constructor<?> ctor = tcCls.getConstructor(String.class);
+                    component = ctor.newInstance(text);
+                } catch (Throwable ignored2) {
+                }
+            }
+            if (component == null) return false;
+
+            // Attach clickable OPEN_URL style if provided
+            if (clickUrl != null && !clickUrl.isEmpty()) {
+                try {
+                    Class<?> mutCompCls = Class.forName("net.minecraft.network.chat.MutableComponent");
+                    Class<?> styleCls = Class.forName("net.minecraft.network.chat.Style");
+                    Class<?> clickEvCls = Class.forName("net.minecraft.network.chat.ClickEvent");
+                    Class<?> actionCls = Class.forName("net.minecraft.network.chat.ClickEvent$Action");
+                    Object openUrlAction = Enum.valueOf((Class<Enum>) actionCls, "OPEN_URL");
+                    Object clickEv = clickEvCls.getConstructor(actionCls, String.class).newInstance(openUrlAction, clickUrl);
+                    Object emptyStyle = styleCls.getField("EMPTY").get(null);
+                    Object styled = styleCls.getMethod("withClickEvent", clickEvCls).invoke(emptyStyle, clickEv);
+                    try {
+                        Method setStyle = mutCompCls.getMethod("setStyle", styleCls);
+                        component = setStyle.invoke(component, styled);
+                    } catch (Throwable ignored) {
+                        for (Method m : mutCompCls.getMethods()) {
+                            if (m.getParameterCount() == 1 && m.getParameterTypes()[0] == styleCls) {
+                                component = m.invoke(component, styled);
+                                break;
+                            }
+                        }
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+
+            // Player.displayClientMessage(Component, boolean) / m_5661_ / sendSystemMessage
+            for (Method m : player.getClass().getMethods()) {
+                String n = m.getName();
+                Class<?>[] pts = m.getParameterTypes();
+                if ((n.equals("displayClientMessage") || n.equals("m_5661_"))
+                    && pts.length == 2 && pts[1] == boolean.class) {
+                    m.setAccessible(true);
+                    m.invoke(player, component, false);
+                    return true;
+                }
+                if ((n.equals("sendSystemMessage") || n.equals("m_213846_"))
+                    && pts.length == 1) {
+                    m.setAccessible(true);
+                    m.invoke(player, component);
+                    return true;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
     }
 
     private static Number getOptionNumber(Object opts, Field field) {
@@ -748,7 +991,7 @@ public final class McRuntimeBridge {
     }
 
     /**
-     * Dynamically hooks Forge's MinecraftForge.EVENT_BUS across versions 1.18.2 through 26.3.
+     * Dynamically hooks Forge's MinecraftForge.EVENT_BUS across versions 1.18.2 through 26.3+.
      */
     public static void registerForgeEvents(
         Runnable onRenderStart,
@@ -763,7 +1006,6 @@ public final class McRuntimeBridge {
             Object eventBus = busField.get(null);
             if (eventBus == null) return;
 
-            // 1. Hook RenderTickEvent
             boolean hookedPrePost = false;
             try {
                 Class<?> preClass = Class.forName("net.minecraftforge.event.TickEvent$RenderTickEvent$Pre");
@@ -800,7 +1042,6 @@ public final class McRuntimeBridge {
                 }
             }
 
-            // 2. Hook ViewportEvent$ComputeFov & ComputeCameraAngles (fires inside GameRenderer.renderLevel right before world render)
             for (String vpEventName : new String[]{
                 "net.minecraftforge.client.event.ViewportEvent$ComputeFov",
                 "net.minecraftforge.client.event.ViewportEvent$ComputeCameraAngles",
@@ -814,10 +1055,6 @@ public final class McRuntimeBridge {
                 }
             }
 
-            // 3. Hook RenderLevelStageEvent:
-            //    - Every 3D stage (AFTER_SKY, AFTER_SOLID_BLOCKS, AFTER_CUTOUT_BLOCKS, AFTER_ENTITIES, etc.)
-            //      keeps the viewport locked at (renderW x renderH) so entities, terrain, and water all match 1:1!
-            //    - AFTER_LEVEL triggers the DLSS Super Resolution pass and restores native resolution before the hand!
             try {
                 Class<?> rlseClass = Class.forName("net.minecraftforge.client.event.RenderLevelStageEvent");
                 Method getStageMethod = findMethod(rlseClass, new String[]{"getStage"});
@@ -826,7 +1063,7 @@ public final class McRuntimeBridge {
                         if (getStageMethod != null) {
                             Object stage = getStageMethod.invoke(ev);
                             if (stage != null) {
-                                String s = stage.toString().toUpperCase(java.util.Locale.ROOT);
+                                String s = stage.toString().toUpperCase(Locale.ROOT);
                                 if (s.contains("AFTER_LEVEL")) {
                                     onWorldRenderEnd.run();
                                 } else {
@@ -840,7 +1077,6 @@ public final class McRuntimeBridge {
             } catch (ClassNotFoundException ignored) {
             }
 
-            // 3b. Hook RenderHandEvent & RenderLevelLastEvent (ensures 3D world is upscaled BEFORE first-person hand is drawn)
             for (String handOrLastEvent : new String[]{
                 "net.minecraftforge.client.event.RenderHandEvent",
                 "net.minecraftforge.client.event.RenderLevelLastEvent"
@@ -852,7 +1088,6 @@ public final class McRuntimeBridge {
                 }
             }
 
-            // 4. Hook RenderGuiOverlayEvent$Pre (1.19-1.20), RenderGameOverlayEvent$Pre (1.18.2), RenderGuiEvent$Pre (1.20.4-26.3)
             for (String overlayClassName : new String[]{
                 "net.minecraftforge.client.event.RenderGuiOverlayEvent$Pre",
                 "net.minecraftforge.client.event.RenderGameOverlayEvent$Pre",
@@ -865,7 +1100,6 @@ public final class McRuntimeBridge {
                 }
             }
 
-            // 5. Hook ScreenEvent$Render$Pre / ScreenEvent$DrawScreenEvent$Pre
             for (String screenEventName : new String[]{
                 "net.minecraftforge.client.event.ScreenEvent$Render$Pre",
                 "net.minecraftforge.client.event.ScreenEvent$DrawScreenEvent$Pre"
@@ -903,6 +1137,7 @@ public final class McRuntimeBridge {
     }
 
     private static Method findMethod(Class<?> clazz, String[] names) {
+        if (clazz == null) return null;
         for (String name : names) {
             for (Method m : clazz.getDeclaredMethods()) {
                 if (m.getName().equals(name) && m.getParameterCount() == 0) {
