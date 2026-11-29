@@ -4,7 +4,6 @@ import dev.bstdlss.bridge.McRuntimeBridge;
 import dev.bstdlss.config.BstDlssConfig;
 import dev.bstdlss.config.DlssPreset;
 import dev.bstdlss.config.DlssQualityMode;
-import dev.bstdlss.render.HaltonJitter;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -73,16 +72,6 @@ public class DlssLogicTest {
         assertEquals(DlssQualityMode.BALANCED, config.getQualityMode());
         assertEquals(0.75f, config.getSharpness(), 0.001f);
         assertTrue(config.isPixelArtCrispFilter());
-    }
-
-    @Test
-    public void testHaltonJitterRange() {
-        for (int i = 0; i < 64; i++) {
-            float jx = HaltonJitter.getJitterX(i, 16);
-            float jy = HaltonJitter.getJitterY(i, 16);
-            assertTrue(jx >= -0.5f && jx <= 0.5f, "JitterX must be in [-0.5, 0.5]");
-            assertTrue(jy >= -0.5f && jy <= 0.5f, "JitterY must be in [-0.5, 0.5]");
-        }
     }
 
     @Test
@@ -166,13 +155,9 @@ public class DlssLogicTest {
     public void testQualityAndPresetDisplayNames() {
         for (DlssQualityMode mode : DlssQualityMode.values()) {
             assertNotNull(mode.getDisplayName());
-            assertNotNull(mode.getDisplayNameEn());
-            assertNotNull(mode.getDisplayNameRu());
         }
         for (DlssPreset preset : DlssPreset.values()) {
             assertNotNull(preset.getDisplayName());
-            assertNotNull(preset.getDisplayNameEn());
-            assertNotNull(preset.getDisplayNameRu());
         }
     }
 

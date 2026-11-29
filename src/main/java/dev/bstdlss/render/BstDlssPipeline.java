@@ -30,7 +30,6 @@ import java.nio.IntBuffer;
  */
 public final class BstDlssPipeline {
     private static boolean initialized = false;
-    private static long frameIndex = 0L;
     private static long lastFrameNano = System.nanoTime();
     private static float smoothedFrameTimeMs = 16.6f;
     private static float smoothedDlssEvalMs = 0.0f;
@@ -361,22 +360,13 @@ public final class BstDlssPipeline {
             prevPose[0], prevPose[1], currPose[2], currPose[3], currPose[4]
         );
 
-        float uvScaleX = (float) currentRenderW / (float) currentOutW;
-        float uvScaleY = (float) currentRenderH / (float) currentOutH;
-
-        float jitterX = 0.0f;
-        float jitterY = 0.0f;
-        frameIndex++;
-
         // Step 1: MRT Extract Pass -> writes Color, R32F Depth, and exact 4x4 reprojection Motion Vectors
         GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, mrtExtractFbo);
         GL11.glViewport(0, 0, currentRenderW, currentRenderH);
         GlShaderManager.runMvExtractPass(
             mainColorTex,
             mainDepthTex > 0 ? mainDepthTex : mainColorTex,
-            uvScaleX, uvScaleY,
             currentRenderW, currentRenderH,
-            jitterX, jitterY,
             clipToPrevClip,
             clipToPrevClipRot
         );
@@ -388,7 +378,7 @@ public final class BstDlssPipeline {
         boolean evaluatedNgx = false;
         if (sessionHardwareNgx) {
             long evalUs = BstDlssNative.nativeEvaluateDlss(
-                jitterX, jitterY,
+                0.0f, 0.0f,
                 1.0f, 1.0f,
                 0.0f,
                 resetHistoryNextFrame,

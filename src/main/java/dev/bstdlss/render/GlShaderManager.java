@@ -24,9 +24,7 @@ public final class GlShaderManager {
     private static int progMvExtract = 0;
     private static int uMvColorTex = -1;
     private static int uMvDepthTex = -1;
-    private static int uMvUvScale = -1;
     private static int uMvRenderSize = -1;
-    private static int uMvJitterUv = -1;
     private static int uMvClipToPrevClip = -1;
     private static int uMvClipToPrevClipRot = -1;
 
@@ -73,9 +71,7 @@ public final class GlShaderManager {
         "in vec2 vUv;\n" +
         "uniform sampler2D uColorTex;\n" +
         "uniform sampler2D uDepthTex;\n" +
-        "uniform vec2 uUvScale;\n" +
         "uniform vec2 uRenderSize;\n" +
-        "uniform vec2 uJitterUv;\n" +
         "uniform mat4 uClipToPrevClip;\n" +
         "uniform mat4 uClipToPrevClipRot;\n" +
         "out vec4 outColor;\n" +
@@ -236,9 +232,7 @@ public final class GlShaderManager {
         progMvExtract = createProgram(VERT_FULLSCREEN, FRAG_MV_EXTRACT, new String[]{"outColor", "outDepth", "outMotionVec"});
         uMvColorTex          = GL20.glGetUniformLocation(progMvExtract, "uColorTex");
         uMvDepthTex          = GL20.glGetUniformLocation(progMvExtract, "uDepthTex");
-        uMvUvScale           = GL20.glGetUniformLocation(progMvExtract, "uUvScale");
         uMvRenderSize        = GL20.glGetUniformLocation(progMvExtract, "uRenderSize");
-        uMvJitterUv          = GL20.glGetUniformLocation(progMvExtract, "uJitterUv");
         uMvClipToPrevClip    = GL20.glGetUniformLocation(progMvExtract, "uClipToPrevClip");
         uMvClipToPrevClipRot = GL20.glGetUniformLocation(progMvExtract, "uClipToPrevClipRot");
 
@@ -269,9 +263,7 @@ public final class GlShaderManager {
 
     public static void runMvExtractPass(
         int srcColorTex, int srcDepthTex,
-        float uvScaleX, float uvScaleY,
         int renderW, int renderH,
-        float jitterX, float jitterY,
         Matrix4 clipToPrevClip,
         Matrix4 clipToPrevClipRot
     ) {
@@ -279,9 +271,7 @@ public final class GlShaderManager {
         GL20.glUseProgram(progMvExtract);
         GL20.glUniform1i(uMvColorTex, 0);
         GL20.glUniform1i(uMvDepthTex, 1);
-        GL20.glUniform2f(uMvUvScale, uvScaleX, uvScaleY);
         GL20.glUniform2f(uMvRenderSize, (float) renderW, (float) renderH);
-        GL20.glUniform2f(uMvJitterUv, jitterX / Math.max(1.0f, renderW), jitterY / Math.max(1.0f, renderH));
 
         clipToPrevClip.toBuffer(MAT_BUF_FULL);
         GL20.glUniformMatrix4fv(uMvClipToPrevClip, false, MAT_BUF_FULL);

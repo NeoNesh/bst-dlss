@@ -1,53 +1,52 @@
-# BST DLSS — NVIDIA RTX 20xx–50xx Hardware Upscaler (Forge 1.18.2 – 26.3)
+# BST DLSS — NVIDIA RTX 20xx–50xx Hardware Upscaler (Forge 1.18.2 – 26.3+)
 
 [![Build and Verify Native & Mod Artifacts](https://github.com/NeoNesh/bst-dlss/actions/workflows/build.yml/badge.svg)](https://github.com/NeoNesh/bst-dlss/actions/workflows/build.yml)
-[![Modrinth](https://img.shields.io/badge/Modrinth-BST%20DLSS-00AF5C?logo=modrinth&logoColor=white)](https://modrinth.com/mod/bstdlss)
+[![Modrinth](https://img.shields.io/badge/Modrinth-BST%20DLSS-00AF5C?logo=modrinth&logoColor=white)](https://modrinth.com/mod/bst-dlss)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-**BST DLSS** — автономный клиентский мод для **Minecraft Forge (`1.18.2` — `26.3`)** без сторонних зависимостей, активирующий настоящий аппаратный **NVIDIA DLSS Super Resolution** и **DLAA** на тензорных ядрах видеокарт серий **GeForce RTX 20xx (Turing)**, **RTX 30xx (Ampere)**, **RTX 40xx (Ada Lovelace)** и **RTX 50xx (Blackwell)**.
+**BST DLSS** — автономный клиентский мод для **Minecraft Forge (`1.18.2` — `26.3+`)** без сторонних зависимостей, активирующий настоящий аппаратный **NVIDIA DLSS Super Resolution** и **DLAA** на тензорных ядрах видеокарт **GeForce RTX 20xx (Turing)**, **RTX 30xx (Ampere)**, **RTX 40xx (Ada Lovelace)** и **RTX 50xx (Blackwell)**.
 
 ---
 
-## Ключевые особенности (Только собственные технологии, 0 зависимостей)
+## Ключевые особенности (v1.2.0)
 
-1. **Настоящий аппаратный NVIDIA NGX DLSS через `WGL_NV_DX_interop2`:**
-   - Нативный мост `bst_dlss_native.dll` создаёт аппаратное устройство **Direct3D 11** на видеокарте NVIDIA RTX и связывает текстуры OpenGL (`GL_RGBA8`, `GL_R32F`, `GL_RG16F`) напрямую с видеопамятью D3D11 без копирования через CPU (`wglDXOpenDeviceNV` / `wglDXRegisterObjectNV` / `wglDXLockObjectsNV`).
-   - Автоматически обнаруживает и подключает системный драйвер `_nvngx.dll` (`HKLM\SOFTWARE\NVIDIA Corporation\Global\NGXCore`) и актуальную модель нейросети DLSS из кэша драйвера (`C:\ProgramData\NVIDIA\NGX\models\dlss\versions`), поэтому мод **не содержит проприетарных бинарников NVIDIA внутри JAR** и полностью соответствует правилам публикации на **Modrinth**.
-2. **Поддержка всех поколений RTX (`20xx` – `50xx`):**
-   - **RTX 20xx (Turing)**: DLSS Super Resolution + DLAA (Preset C / D / E / J / K)
-   - **RTX 30xx (Ampere)**: DLSS Super Resolution + DLAA
-   - **RTX 40xx (Ada Lovelace)**: DLSS Super Resolution + DLAA + Frame Generation
-   - **RTX 50xx (Blackwell)**: DLSS 4 Super Resolution + DLAA + Frame Generation
-3. **Генерация векторов движения (6-DOF Motion Vectors) и Camera Jitter:**
-   - Встроенный MRT-шейдер вычисляет экранные векторы движения (`GL_RG16F`) и линейную глубину (`GL_R32F`) из буфера глубины Minecraft и перемещения камеры, применяя субпиксельное смещение `Halton(2, 3)`.
-   - 3D-мир рендерится в пониженном внутреннем разрешении (`33%` – `77%`), апскейлится на тензорных ядрах RTX, а интерфейс (HUD, прицел, чат, инвентарь) рисуется поверх в **100% родном разрешении**.
-4. **Единый универсальный JAR для Forge `1.18.2` — `26.3`:**
-   - Динамический мост `McRuntimeBridge` автоматически определяет как **SRG-маппинги (`1.18.2` – `1.20.4`)**, так и **Mojang Official маппинги (`1.20.5` – `1.21.x` – `26.3`)**.
+1. **Аппаратный NVIDIA NGX DLSS через `WGL_NV_DX_interop2`:**
+   - Нативный C++ JNI-мост `bst_dlss_native.dll` создаёт устройство Direct3D 11 на видеокарте RTX и связывает текстуры OpenGL с видеопамятью D3D11 напрямую без копирования через CPU.
+   - Динамически подключает системный драйвер `_nvngx.dll` и OTA-модели DLSS с ПК пользователя без распространения проприетарных файлов NVIDIA.
+2. **Crystal Horizon — чёткость вдалеке без замыливания:**
+   - Точная 4×4 3D-репроекция (`Matrix4` Clip-to-Prev-Clip) включая вращательную репроекцию для горизонта и неба.
+   - Автоматический отрицательный `GL_TEXTURE_LOD_BIAS` и до 16× анизотропной фильтрации исключительно на мипмап-атласах мира (без искажения шрифтов и GUI).
+   - 5-Tap Catmull-Rom EASU с YCoCg variance clipping + глубинно-адаптивный RCAS без белых ореолов.
+   - Интегрированный 2D GUI, рука от первого лица, прицел и HUD всегда рендерятся в **100% родном разрешении**.
+3. **Совместимость с модами и защита при конфликтах:**
+   - Полная совместимость с контент-модами (`Create`, `Mekanism`, `JEI`, миникарты, модовые измерения) за счёт строгих проверок владельца FBO и полного сохранения/восстановления стейта OpenGL.
+   - При запуске предупреждает об установленных сторонних модах оптимизации/шейдерах и безопасно адаптируется при совместном запуске на риск пользователя.
+4. **Fast Boot & Автопроверка обновлений:**
+   - Фоновый прогрев драйвера NGX, оптимизация старта, асинхронная проверка свежих релизов на Modrinth.
 
 ---
 
-## Управление в игре (Горячие клавиши)
+## Горячие клавиши в игре
 
 | Клавиша | Действие |
 |---|---|
 | **`F8`** | Открыть / закрыть интерактивную панель управления **BST DLSS RTX Control Panel** |
-| **`F9`** | Быстро переключить режим качества DLSS (`Off` → `Ultra Performance` → `Performance` → `Balanced` → `Quality` → `Ultra Quality` → `DLAA`) |
-| **`F10`** | Показать / скрыть оверлей телеметрии RTX (FPS, задержка Tensor Cores в мс, разрешение, активный пресет) |
+| **`F9`** | Переключить режим качества DLSS (`Off` → `Hyper` → `Ultra Perf` → `Perf` → `Balanced` → `Quality` → `Ultra Quality` → `DLAA`) |
+| **`F10`** | Показать / скрыть оверлей телеметрии RTX |
 
 ---
 
-## Сборка проекта из исходного кода
+## Сборка из исходного кода
 
-### 1. Сборка нативного C++ JNI-моста (`bst_dlss_native.dll`)
-Требуется Visual Studio 2022 Build Tools (MSVC x64) и JDK 17+:
+### 1. Сборка нативного C++ DLL (`bst_dlss_native.dll`)
 ```bat
-call "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat"
-cl /nologo /O2 /EHsc /LD /I"%JAVA_HOME%\include" /I"%JAVA_HOME%\include\win32" native\src\bst_dlss_native.cpp /Fe:src\main\resources\natives\win64\bst_dlss_native.dll
+call "C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvars64.bat"
+cl /O2 /LD /EHsc /W3 /DNDEBUG /DWIN32_LEAN_AND_MEAN /I"%JAVA_HOME%\include" /I"%JAVA_HOME%\include\win32" native\src\bst_dlss_native.cpp /link /DLL /MACHINE:X64 /OUT:src\main\resources\natives\win64\bst_dlss_native.dll opengl32.lib d3d11.lib dxgi.lib advapi32.lib user32.lib gdi32.lib version.lib
 ```
 
-### 2. Сборка универсального Forge JAR
+### 2. Тесты и сборка Forge JAR
 ```bat
-gradle build
+gradlew.bat clean test build
 ```
-Готовый файл мода для публикации на **Modrinth** создаётся по пути:
-`build/libs/bst-dlss-forge-1.0.0-mc1.18.2-26.3.jar`
+Итоговый файл мода создаётся по пути:
+`build/libs/bst-dlss-forge-1.2.0-mc1.18.2-26.3.jar`
